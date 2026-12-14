@@ -20,6 +20,9 @@ the server from a browser instead of a terminal.
 
 ## Screenshots
 
+<details>
+<summary>Show all screenshots</summary>
+
 | Admin panel | Branding |
 |---|---|
 | ![Admin overview](docs/screenshots/admin-overview.png) | ![Branding](docs/screenshots/admin-branding.png) |
@@ -35,6 +38,8 @@ the server from a browser instead of a terminal.
 | Public page on a phone | Sign in |
 |---|---|
 | ![Public page on a phone](docs/screenshots/public-phone.png) | ![Sign in](docs/screenshots/login.png) |
+
+</details>
 
 ## What it does
 
