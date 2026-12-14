@@ -1,17 +1,40 @@
 # SixM Dashboard
 
-A web dashboard for a [SixM](https://github.com/traidy2222/sixm) server: a
-public status page for your players, and an admin panel to configure the server
-from a browser instead of a terminal.
+**A public status page and a browser admin panel for a [SixM](https://github.com/traidy2222/sixm) server.**
+
+[![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-blue)](https://www.python.org/)
+[![No dependencies](https://img.shields.io/badge/dependencies-none-brightgreen)](#requirements)
 
 SixM is GTA VI multiplayer, by [traidy2222](https://github.com/traidy2222/sixm).
-**This is not a replacement for it and contains none of it.** It is a wrapper:
-one Python file that sits beside your existing SixM server and talks to it.
+This project is a **wrapper around it, not a replacement** — it bundles none of
+SixM's code. One Python file sits beside your existing server and gives it a
+web front end: a page your players can look at, and a panel where you configure
+the server from a browser instead of a terminal.
 
 ```
    Browser ──► sixm-dashboard ──► SixM server
               (this project)      (traidy2222/sixm, unmodified)
 ```
+
+![The public status page](docs/screenshots/public.png)
+
+## Screenshots
+
+| Admin panel | Branding |
+|---|---|
+| ![Admin overview](docs/screenshots/admin-overview.png) | ![Branding](docs/screenshots/admin-branding.png) |
+
+| Server settings | World |
+|---|---|
+| ![Server settings](docs/screenshots/admin-settings.png) | ![World](docs/screenshots/admin-world.png) |
+
+| Updates | Admin panel on a phone |
+|---|---|
+| ![Updates](docs/screenshots/admin-updates.png) | ![Admin panel on a phone](docs/screenshots/admin-phone.png) |
+
+| Public page on a phone | Sign in |
+|---|---|
+| ![Public page on a phone](docs/screenshots/public-phone.png) | ![Sign in](docs/screenshots/login.png) |
 
 ## What it does
 
@@ -19,8 +42,9 @@ one Python file that sits beside your existing SixM server and talks to it.
 
 * server name, description, online/offline, uptime, build number
 * who is connected right now, and how many slots are taken
-* the join address, the invite code and the certificate fingerprint to copy
-* your logo, community name and links (Discord, website, …)
+* the join address, the invite code and the certificate fingerprint, each with a
+  copy button
+* your logo, community name, tagline and links (Discord, website, …)
 
 **The admin panel** (behind a login) — what you change:
 
@@ -31,7 +55,9 @@ one Python file that sits beside your existing SixM server and talks to it.
 * **World** — traffic and pedestrian density, time, weather, ambient on/off
 * **Players** — kick, ban, announce
 * **Branding** — upload a logo, set the community name and tagline, add links
-* **Updates** — check upstream for a newer SixM build and run your update script
+* **Updates** — check upstream for a newer SixM build and run your update script;
+  a notice appears in the sidebar when one is available, and clicking it opens
+  the Updates tab
 * **Admins** — the game server's own admin list
 
 Everything is live: the panel polls the server and the public page polls the
@@ -110,9 +136,9 @@ $EDITOR .env            # set SIXM_ADMIN_USER and SIXM_ADMIN_PASSWORD
 It is idempotent — run it from cron `@reboot` if you like, or use the systemd
 units in `deploy/`.
 
-**4. Look at it.** `http://localhost:8095` for the public page,
-`http://localhost:8095/admin` for the panel (the browser will ask for the
-username and password from `.env`).
+**4. Look at it.** `http://localhost:8095` is the public page;
+`http://localhost:8095/admin` asks you to sign in with the username and
+password from `.env`.
 
 ### Behind a TLS reverse proxy
 
@@ -143,8 +169,8 @@ Then set `SIXM_LISTEN_HOST=127.0.0.1` in `.env` so the dashboard is only
 reachable through the proxy, and leave `SIXM_PUBLIC_HOST` blank so the join
 address on the public page is taken from the hostname players use.
 
-> The admin login is HTTP basic auth. It is only as private as the connection it
-> travels on, so terminate TLS in front of it.
+> The admin login is a form plus a session cookie, and it is only as private as
+> the connection it travels on — terminate TLS in front of it.
 
 ## Configuration
 
@@ -169,7 +195,24 @@ or as environment variables, which win over the file.
 | `SIXM_GAME_PORT` | `30120` | game port, shown to players |
 
 If `SIXM_ADMIN_USER` / `SIXM_ADMIN_PASSWORD` are unset the panel answers `503`
-rather than falling open.
+rather than falling open. Change the password in `.env` and it takes effect on
+the next sign-in — existing sessions end with it.
+
+## Sign-in
+
+`/admin` is protected by a username and password from `.env`:
+
+* `GET /admin` without a session sends you to `/admin/login`, a normal sign-in
+  form. No browser password dialog.
+* A successful sign-in sets an `HttpOnly`, `SameSite=Lax` session cookie (7 days,
+  `Secure` when the request came over HTTPS). `/admin/logout` clears it and puts
+  you back on the public page.
+* `/api/admin/*` accepts that cookie **or** HTTP basic auth, so scripts still
+  work: `curl -u user:pass https://sixm.example.com/api/admin/host`.
+* `GET /`, `/api/status`, `/logo` and `/health` need no login.
+* A wrong password is answered after a short deliberate delay, but there is no
+  real rate limiting — if the panel is on the public internet, put a proxy in
+  front of it that has some.
 
 ## Endpoints
 
@@ -179,12 +222,15 @@ rather than falling open.
 | `GET /api/status` | public | the same data as JSON |
 | `GET /logo` | public | the uploaded logo |
 | `GET /health` | public | `{"ok": true}` |
+| `GET`/`POST /admin/login` | public | sign-in form |
+| `GET /admin/logout` | public | clears the session, back to `/` |
 | `GET /admin` | login | the admin panel |
 | `POST /api/admin/action` | login | `{"action": "...", "args": [...]}` |
 | `GET /api/admin/config` | login | progress of a background settings save |
 | `GET`/`POST /api/admin/branding` | login | logo, community name, links |
 | `GET /api/admin/host` | login | CPU, memory, storage, container usage |
 | `GET`/`POST /api/admin/update` | login | upstream version check, run the update |
+| `GET /api/admin/update/log` | login | log of the running update |
 
 ## Console commands it uses
 
@@ -205,6 +251,7 @@ survive a restart. `ambient off` overrides both.
 | Symptom | Likely cause |
 |---|---|
 | Panel answers 503 | `SIXM_ADMIN_USER` / `SIXM_ADMIN_PASSWORD` not set |
+| Sign-in form comes back after a while | the 7-day session expired; sign in again |
 | Public page shows the server Offline but it is running | wrong `SIXM_CONTAINER` name |
 | "no reply from the server console" | the supervisor is not running, or the console died — restart the container, the supervisor re-attaches |
 | Host figures show `-` | the dashboard cannot read `/proc` (not Linux) or `docker stats` failed |
@@ -228,6 +275,7 @@ deploy/sixm-dashboard.service     example systemd units
 tools/near-probe.py               asks the game server for its own server-list
                                   entry — the honest check that a saved name or
                                   description really reached the game
+docs/screenshots/                 the images in this README
 .env.example                      configuration reference
 ```
 
@@ -239,6 +287,8 @@ tools/near-probe.py               asks the game server for its own server-list
   and the console to answer, and puts the previous file back if they do not.
 * Uploaded logos are raster only (PNG/JPEG/WEBP/GIF, 512 kB max) — an SVG can
   carry script and would be served from the same origin as the panel.
+* The screenshots above are from a demo deployment; the address and invite code
+  in them are placeholders.
 
 ## Credits
 
