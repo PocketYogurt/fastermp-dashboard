@@ -1,0 +1,248 @@
+# SixM Dashboard
+
+A web dashboard for a [SixM](https://github.com/traidy2222/sixm) server: a
+public status page for your players, and an admin panel to configure the server
+from a browser instead of a terminal.
+
+SixM is GTA VI multiplayer, by [traidy2222](https://github.com/traidy2222/sixm).
+**This is not a replacement for it and contains none of it.** It is a wrapper:
+one Python file that sits beside your existing SixM server and talks to it.
+
+```
+   Browser ──► sixm-dashboard ──► SixM server
+              (this project)      (traidy2222/sixm, unmodified)
+```
+
+## What it does
+
+**The public page** — what you send people who want to join:
+
+* server name, description, online/offline, uptime, build number
+* who is connected right now, and how many slots are taken
+* the join address, the invite code and the certificate fingerprint to copy
+* your logo, community name and links (Discord, website, …)
+
+**The admin panel** (behind a login) — what you change:
+
+* **Overview** — CPU, memory, storage and load of the machine, the game
+  container's own CPU and memory, and restart controls
+* **Who can join** — `home`, `friends` or `everyone`, applied live
+* **Server settings** — name, description, tags, max players, welcome message
+* **World** — traffic and pedestrian density, time, weather, ambient on/off
+* **Players** — kick, ban, announce
+* **Branding** — upload a logo, set the community name and tagline, add links
+* **Updates** — check upstream for a newer SixM build and run your update script
+* **Admins** — the game server's own admin list
+
+Everything is live: the panel polls the server and the public page polls the
+panel, so both stay in step without a reload.
+
+## Requirements
+
+* Python 3.8+ (standard library only — no pip install, no venv)
+* A SixM server running in Docker, named `sixm-server` by default
+* Linux (it reads `/proc` for the utilisation figures and uses a FIFO)
+* `docker` and `openssl` on `PATH`, and the dashboard run as a user that may use
+  `docker`
+
+## How it works
+
+SixM's server has **no HTTP interface**. Its only live interface is its console:
+it reads commands from stdin. So the dashboard needs a way to type into that
+console and read what comes back.
+
+The catch is that the console reader stops for good if its stdin reaches EOF —
+attaching, typing and detaching leaves the server unable to take any command
+until it is restarted. So:
+
+1. **`deploy/console-supervisor.sh`** holds **one** `docker attach` open for the
+   whole lifetime of the container, with stdin on a FIFO (`console.in`) and the
+   output appended to `console.out`.
+2. **`sixm_dash.py`** writes a command into the FIFO and reads the reply from
+   the log — one command at a time, under a lock. It never attaches.
+
+```bash
+printf 'players\n' > /home/sixm/console.in   # what the dashboard does
+tail -2 /home/sixm/console.out
+```
+
+For settings the server only reads at boot (name, description, tags, max
+players, welcome) the dashboard edits `server.toml` — a section-aware line edit
+that leaves the comments and every other key alone — then sends `restart` to the
+console and waits for the server to come back. If it does not, the previous file
+is put back, so a bad value cannot leave the server down. Everything else
+(`who`, time, weather, ambient, traffic, kick, announce) is a console command
+that takes effect immediately.
+
+Your SixM checkout is never modified, and neither is the upstream project: this
+project only reads and edits `server.toml`, reads the build number and the
+certificate, and runs your `update.sh` if you have one.
+
+## Install
+
+**1. Have a SixM server running.** Follow
+[traidy2222/sixm](https://github.com/traidy2222/sixm) — the usual layout is a
+clone at `/home/sixm/src` with the container `sixm-server` running from
+`apps/sixm-server/docker/`:
+
+```bash
+git clone https://github.com/traidy2222/sixm /home/sixm/src
+cd /home/sixm/src/apps/sixm-server/docker
+docker compose up -d --build
+```
+
+**2. Put this dashboard beside it.**
+
+```bash
+git clone https://github.com/USER/sixm-dashboard /home/sixm/dash
+cd /home/sixm/dash
+cp .env.example .env
+chmod 600 .env
+$EDITOR .env            # set SIXM_ADMIN_USER and SIXM_ADMIN_PASSWORD
+```
+
+**3. Start the two processes.**
+
+```bash
+./deploy/dash-start.sh
+```
+
+It is idempotent — run it from cron `@reboot` if you like, or use the systemd
+units in `deploy/`.
+
+**4. Look at it.** `http://localhost:8095` for the public page,
+`http://localhost:8095/admin` for the panel (the browser will ask for the
+username and password from `.env`).
+
+### Behind a TLS reverse proxy
+
+The dashboard speaks plain HTTP and is meant to sit behind a web server. Caddy:
+
+```caddy
+sixm.example.com {
+    reverse_proxy 127.0.0.1:8095
+}
+```
+
+nginx:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name sixm.example.com;
+    # ssl_certificate ... / ssl_certificate_key ...
+
+    location / {
+        proxy_pass http://127.0.0.1:8095;
+        proxy_set_header Host $host;
+    }
+}
+```
+
+Then set `SIXM_LISTEN_HOST=127.0.0.1` in `.env` so the dashboard is only
+reachable through the proxy, and leave `SIXM_PUBLIC_HOST` blank so the join
+address on the public page is taken from the hostname players use.
+
+> The admin login is HTTP basic auth. It is only as private as the connection it
+> travels on, so terminate TLS in front of it.
+
+## Configuration
+
+Everything is optional except the login. Set it in `.env` (see `.env.example`)
+or as environment variables, which win over the file.
+
+| Variable | Default | What it is |
+|---|---|---|
+| `SIXM_ADMIN_USER` | — | **required** — admin panel username |
+| `SIXM_ADMIN_PASSWORD` | — | **required** — admin panel password |
+| `SIXM_APP_DIR` | `/home/sixm` | where `console.in` / `console.out` live |
+| `SIXM_CONTAINER` | `sixm-server` | the server's docker container |
+| `SIXM_SRC_DIR` | `$SIXM_APP_DIR/src` | the SixM checkout |
+| `SIXM_SERVER_TOML` | `$SIXM_SRC_DIR/apps/sixm-server/docker/data/server.toml` | the file the panel edits |
+| `SIXM_CERT_FILE` | `sixm-server.cert` beside `server.toml` | certificate to fingerprint |
+| `SIXM_BUILD_FILE` | `$SIXM_SRC_DIR/crates/larp-net/src/lib.rs` | where the build number lives |
+| `SIXM_UPDATE_SCRIPT` | `$SIXM_APP_DIR/update.sh` | what the Updates button runs |
+| `SIXM_DATA_DIR` | `data` beside the script | this panel's own settings and logo |
+| `SIXM_LISTEN_HOST` | `0.0.0.0` | address to listen on |
+| `SIXM_LISTEN_PORT` | `8095` | port to listen on |
+| `SIXM_PUBLIC_HOST` | *(request host)* | address shown to players |
+| `SIXM_GAME_PORT` | `30120` | game port, shown to players |
+
+If `SIXM_ADMIN_USER` / `SIXM_ADMIN_PASSWORD` are unset the panel answers `503`
+rather than falling open.
+
+## Endpoints
+
+| | | |
+|---|---|---|
+| `GET /` | public | the status page |
+| `GET /api/status` | public | the same data as JSON |
+| `GET /logo` | public | the uploaded logo |
+| `GET /health` | public | `{"ok": true}` |
+| `GET /admin` | login | the admin panel |
+| `POST /api/admin/action` | login | `{"action": "...", "args": [...]}` |
+| `GET /api/admin/config` | login | progress of a background settings save |
+| `GET`/`POST /api/admin/branding` | login | logo, community name, links |
+| `GET /api/admin/host` | login | CPU, memory, storage, container usage |
+| `GET`/`POST /api/admin/update` | login | upstream version check, run the update |
+
+## Console commands it uses
+
+From `help` on the SixM console, plus the ones it does not list:
+
+```
+who [home|private|everyone]   restart [now|cancel]   players   invite   world
+time HH:MM   weather …   ambient on|off   traffic 0..1   people 0..1
+admin add|remove <player>    announce <text>    kick|ban #id [reason]
+```
+
+`traffic` and `people` are free-roam density caps (0 stops new spawns, 1 is
+normal); the panel sets them live *and* writes them to `server.toml` so they
+survive a restart. `ambient off` overrides both.
+
+## Troubleshooting
+
+| Symptom | Likely cause |
+|---|---|
+| Panel answers 503 | `SIXM_ADMIN_USER` / `SIXM_ADMIN_PASSWORD` not set |
+| Public page shows the server Offline but it is running | wrong `SIXM_CONTAINER` name |
+| "no reply from the server console" | the supervisor is not running, or the console died — restart the container, the supervisor re-attaches |
+| Host figures show `-` | the dashboard cannot read `/proc` (not Linux) or `docker stats` failed |
+| Saving settings restarts the server | expected: name, description, tags, max players and welcome are read only at boot |
+| Address on the page is wrong | set `SIXM_PUBLIC_HOST` |
+
+Check the supervisor is alive and the console still answers:
+
+```bash
+pgrep -af console-supervisor
+printf 'players\n' > /home/sixm/console.in && tail -2 /home/sixm/console.out
+```
+
+## Files
+
+```
+sixm_dash.py                      the whole dashboard: pages, API, console bridge
+deploy/console-supervisor.sh      holds the one long-lived docker attach
+deploy/dash-start.sh              starts both processes, idempotent
+deploy/sixm-dashboard.service     example systemd units
+tools/near-probe.py               asks the game server for its own server-list
+                                  entry — the honest check that a saved name or
+                                  description really reached the game
+.env.example                      configuration reference
+```
+
+## Notes
+
+* The panel and the game server edit the same `server.toml`, so keep manual
+  edits simple — the panel rewrites one line per setting and keeps your comments.
+* A bad value is rolled back: after a restart the panel waits for the container
+  and the console to answer, and puts the previous file back if they do not.
+* Uploaded logos are raster only (PNG/JPEG/WEBP/GIF, 512 kB max) — an SVG can
+  carry script and would be served from the same origin as the panel.
+
+## Credits
+
+* **SixM** — [traidy2222/sixm](https://github.com/traidy2222/sixm). This project
+  is a wrapper around it and bundles none of its code.
+* The console and FIFO approach exists because of how SixM's console works; see
+  `deploy/console-supervisor.sh` for the reasoning in full.

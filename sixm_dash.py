@@ -1,0 +1,1571 @@
+#!/usr/bin/env python3
+"""
+SixM dashboard - a public status page plus an admin control panel.
+
+Where the data comes from
+------------------------
+sixm-server has no HTTP interface. Its only live interface is its console:
+it reads lines from stdin and prints replies. `docker attach` is how that is
+reached, and a detached attach is FATAL to the console (stdin EOF makes the
+server stop reading it for the rest of the run), so this service never attaches.
+
+Instead console-supervisor.sh holds exactly one attach open on a FIFO, and this
+service writes commands into the FIFO and reads replies from the log the
+supervisor appends to. One writer, one reader, no extra attaches.
+
+Endpoints
+---------
+  GET  /                     public status page
+  GET  /api/status           public JSON: name, uptime, players, join info
+  GET  /logo                 the logo set in the panel (404 if none)
+  GET  /health               liveness
+  GET  /admin                admin panel (HTTP basic auth, see below)
+  POST /api/admin/action     run a console command (HTTP basic auth)
+  GET/POST /api/admin/branding   panel logo, links and title (HTTP basic auth)
+  GET  /api/admin/host       host + container utilisation (HTTP basic auth)
+
+Auth is in THIS file, not in a reverse proxy: /admin and /api/admin/* need HTTP
+basic auth, checked against SIXM_ADMIN_USER / SIXM_ADMIN_PASSWORD read from the
+.env beside this script (or the environment). Nothing is open if they are unset
+- the panel answers 503 rather than pretending to be protected. /, /api/status
+and /health stay public. Put it behind TLS: basic auth is only as private as the
+connection it travels on.
+
+Everything about the deployment - where the server lives, how to reach it - is
+environment (or .env) configuration; see CONFIG below and .env.example.
+"""
+import base64
+import errno
+import hashlib
+import hmac
+import html
+import json
+import os
+import re
+import subprocess
+import threading
+import time
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+# ---------------------------------------------------------------- config ---
+#
+# Everything about the deployment is configuration, so this file can be run
+# unmodified on any machine. Each value is read from the environment first,
+# then from the .env beside this script, then falls back to the default.
+# See .env.example / README.md.
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+ENV_FILE = os.path.join(BASE_DIR, ".env")
+
+
+def read_env_file(path):
+    """KEY=VALUE lines. '#' comments, optional surrounding quotes. No
+    expansion of any kind - a value is exactly what is written."""
+    out = {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, _, value = line.partition("=")
+                key = key.strip()
+                if key.startswith("export "):
+                    key = key[7:].strip()
+                value = value.strip()
+                if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+                    value = value[1:-1]
+                out[key] = value
+    except OSError:
+        pass
+    return out
+
+
+ENV = read_env_file(ENV_FILE)
+
+
+def cfg(key, default=""):
+    """Environment first, then .env, then the default."""
+    value = os.environ.get(key)
+    if value:
+        return value
+    value = ENV.get(key)
+    return value if value else default
+
+
+# Where the SixM server checkout lives. The console FIFO the supervisor holds
+# open is <APP_DIR>/console.in, and its log <APP_DIR>/console.out.
+APP = cfg("SIXM_APP_DIR", "/home/sixm")
+CONSOLE_IN = os.path.join(APP, "console.in")
+CONSOLE_OUT = os.path.join(APP, "console.out")
+CONTAINER = cfg("SIXM_CONTAINER", "sixm-server")
+
+# The server checkout: server.toml (what the panel edits), the build number and
+# the certificate come from here, or from the explicit overrides below.
+SRC_DIR = cfg("SIXM_SRC_DIR", os.path.join(APP, "src"))
+SERVER_DATA = cfg("SIXM_SERVER_DATA",
+                  os.path.join(SRC_DIR, "apps", "sixm-server", "docker", "data"))
+SERVER_TOML = cfg("SIXM_SERVER_TOML", os.path.join(SERVER_DATA, "server.toml"))
+CERT_FILE = cfg("SIXM_CERT_FILE", os.path.join(SERVER_DATA, "sixm-server.cert"))
+BUILD_FILE = cfg("SIXM_BUILD_FILE", os.path.join(SRC_DIR, "crates", "larp-net",
+                                                  "src", "lib.rs"))
+UPDATE_SCRIPT = cfg("SIXM_UPDATE_SCRIPT", os.path.join(APP, "update.sh"))
+
+# Where the panel keeps its own data (logo, links). Not the server's.
+DATA_DIR = cfg("SIXM_DATA_DIR", os.path.join(BASE_DIR, "data"))
+
+# What the listener binds to, and how players reach the game.
+LISTEN = (cfg("SIXM_LISTEN_HOST", "0.0.0.0"), int(cfg("SIXM_LISTEN_PORT", "8095")))
+GAME_PORT = int(cfg("SIXM_GAME_PORT", "30120"))
+# The address shown on the public page. Blank: taken from the request's Host
+# header, which is right whenever the panel is behind a web server or proxy.
+PUBLIC_HOST = cfg("SIXM_PUBLIC_HOST", "")
+
+# ------------------------------------------------------------------ auth ---
+
+ADMIN_USER = ""
+ADMIN_PASSWORD = ""
+_env_mtime = None
+_auth_lock = threading.Lock()
+
+
+def load_credentials(force=False):
+    """(user, password), re-read whenever the .env changes on disk.
+
+    Environment variables win over the file, so a container can pass them in
+    without writing a file at all.
+    """
+    global ADMIN_USER, ADMIN_PASSWORD, _env_mtime
+    with _auth_lock:
+        try:
+            mtime = os.path.getmtime(ENV_FILE)
+        except OSError:
+            mtime = None
+        if force or mtime != _env_mtime or not (ADMIN_USER and ADMIN_PASSWORD):
+            env = read_env_file(ENV_FILE)
+            global ENV
+            ENV = env
+            ADMIN_USER = (os.environ.get("SIXM_ADMIN_USER")
+                          or env.get("SIXM_ADMIN_USER") or "")
+            ADMIN_PASSWORD = (os.environ.get("SIXM_ADMIN_PASSWORD")
+                              or env.get("SIXM_ADMIN_PASSWORD") or "")
+            _env_mtime = mtime
+            if ADMIN_USER and ADMIN_PASSWORD:
+                print("admin auth: basic, user %r (%s)" % (ADMIN_USER, ENV_FILE),
+                      flush=True)
+            else:
+                print("admin auth: NOT CONFIGURED - /admin and /api/admin/* "
+                      "answer 503. Set SIXM_ADMIN_USER and SIXM_ADMIN_PASSWORD "
+                      "in %s" % ENV_FILE, flush=True)
+        return ADMIN_USER, ADMIN_PASSWORD
+
+
+def check_basic_auth(header):
+    """True/False for the Authorization header, None if no login is configured."""
+    user, password = load_credentials()
+    if not user or not password:
+        return None
+    if not header:
+        return False
+    scheme, _, token = header.partition(" ")
+    if scheme.lower() != "basic" or not token.strip():
+        return False
+    try:
+        raw = base64.b64decode(token.strip(), validate=True).decode("utf-8")
+    except Exception:
+        return False
+    got_user, sep, got_password = raw.partition(":")
+    if not sep:
+        return False
+    # compare bytes: compare_digest refuses non-ASCII str, and both halves
+    # are compared so timing does not say which one was wrong
+    ok_user = hmac.compare_digest(got_user.encode("utf-8"), user.encode("utf-8"))
+    ok_password = hmac.compare_digest(got_password.encode("utf-8"),
+                                      password.encode("utf-8"))
+    return ok_user and ok_password
+
+
+def needs_admin(path):
+    """/admin, /admin/*, /api/admin, /api/admin/* - nothing else."""
+    return (path == "/admin" or path.startswith("/admin/")
+            or path == "/api/admin" or path.startswith("/api/admin/"))
+
+
+# ---------------------------------------------------------------- console ---
+
+_console_lock = threading.Lock()
+
+
+def console_ask(cmd, want=None, timeout=9.0):
+    """Send one console command and return the reply, or None.
+
+    Replies are printed as "<HH:MM:SS> <text>"; the pty also echoes the command
+    we typed, so that echo is dropped. `want` is an optional substring to wait
+    for, for replies that arrive a moment later than a simple round trip.
+    """
+    with _console_lock:
+        try:
+            start = os.path.getsize(CONSOLE_OUT)
+        except OSError:
+            start = 0
+        fd = None
+        open_deadline = time.time() + 5.0
+        while time.time() < open_deadline:
+            try:
+                # O_NONBLOCK: a FIFO with no reader raises ENXIO rather than
+                # blocking. The supervisor recreates the FIFO on re-attach, and
+                # a blocking open on the replaced inode would never return.
+                fd = os.open(CONSOLE_IN, os.O_WRONLY | os.O_NONBLOCK)
+                break
+            except OSError as exc:
+                if exc.errno in (errno.ENXIO, errno.ENOENT):
+                    time.sleep(0.15)
+                    continue
+                return "ERR %s" % exc
+        if fd is None:
+            return None
+        try:
+            os.write(fd, (cmd + "\n").encode())
+        except OSError as exc:
+            return "ERR %s" % exc
+        finally:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            time.sleep(0.2)
+            try:
+                with open(CONSOLE_OUT, "rb") as fh:
+                    fh.seek(start)
+                    raw = fh.read().decode("utf-8", "replace")
+            except OSError:
+                continue
+            raw = raw.replace("\x00", "")
+            lines = [ln.rstrip("\r") for ln in raw.splitlines()]
+            body = [ln for ln in lines if ln.strip() and ln.strip() != cmd.strip()]
+            stamped = [ln for ln in body if re.match(r"^\d\d:\d\d:\d\d ", ln)]
+            if not stamped:
+                continue
+            if want and not any(want in ln for ln in body):
+                continue
+            return "\n".join(body)
+    return None
+
+
+PLAYER_RE = re.compile(r"#(\d+)\s+(.+?)\s+\(([0-9a-f]+)\)")
+
+
+def parse_players(reply):
+    """"2 players: #1 alice (ab12cd34), #2 bob (ef56ab78)" -> list of dicts."""
+    if not reply:
+        return []
+    m = re.search(r"(\d+)\s+players:\s*(.*)", reply)
+    if not m:
+        return []
+    out = []
+    for pid, name, key in PLAYER_RE.findall(m.group(2)):
+        out.append({"id": int(pid), "name": name.strip(), "key": key})
+    return out
+
+
+def parse_who(reply):
+    if not reply:
+        return ""
+    m = re.search(r"who can join:\s+(\w+)", reply)
+    return m.group(1) if m else ""
+
+
+def parse_invite(reply):
+    if not reply:
+        return ""
+    m = re.search(r"connect\s+(sixm-[a-z0-9-]+)", reply)
+    return m.group(1) if m else ""
+
+
+def parse_world(reply):
+    """The `world` reply, e.g.
+    "03:58 (2000 ms a minute), weather 36a83d84, ambient on, traffic 0.5, people 0.75".
+    """
+    if not reply:
+        return {}
+    m = re.search(r"ambient (on|off), traffic ([\d.]+), people ([\d.]+)", reply)
+    if not m:
+        return {}
+    out = {"ambient": m.group(1) == "on",
+           "traffic": float(m.group(2)),
+           "people": float(m.group(3))}
+    t = re.search(r"(\d\d:\d\d) \((\d+) ms a minute\)", reply)
+    if t:
+        out["time"] = t.group(1)
+        out["minute_ms"] = int(t.group(2))
+    w = re.search(r"weather ([0-9a-fx]+)", reply)
+    if w:
+        out["weather"] = w.group(1)
+    return out
+
+
+def parse_ratio(raw):
+    """'0.6' or '60%' -> 0.6. Anything else, or out of range, -> None.
+
+    The console takes a plain number 0 to 1 (`expected a number from 0 to 1`),
+    so the percentage form is only convenience on the panel side.
+    """
+    s = (raw or "").strip()
+    if not s:
+        return None
+    pct = s.endswith("%")
+    if pct:
+        s = s[:-1].strip()
+    try:
+        value = float(s)
+    except ValueError:
+        return None
+    if value != value:                     # NaN
+        return None
+    if pct:
+        value = value / 100.0
+    if not 0.0 <= value <= 1.0:
+        return None
+    return value
+
+
+def render_float(value):
+    """0.6 -> "0.6", 1.0 -> "1.0": a TOML float, never a bare integer."""
+    out = ("%.4f" % value).rstrip("0")
+    return out + "0" if out.endswith(".") else out
+
+
+# ------------------------------------------------------------------ state ---
+
+STATE = {
+    "players": [],
+    "who": "",
+    "invite": "",
+    "world": {},
+    "fingerprint": "",
+    "seen": 0,
+    "error": "",
+}
+
+
+def docker(*args, timeout=10):
+    try:
+        out = subprocess.run(
+            ["docker", *args], capture_output=True, text=True, timeout=timeout
+        )
+        return out.stdout.strip() if out.returncode == 0 else ""
+    except Exception:
+        return ""
+
+
+def container_info():
+    raw = docker("inspect", "-f",
+                 "{{.State.Running}}|{{.State.StartedAt}}", CONTAINER)
+    if not raw:
+        return {"running": False, "started": None}
+    parts = raw.split("|")
+    running = parts[0] == "true"
+    started = None
+    if len(parts) > 1 and parts[1]:
+        try:
+            started = datetime.fromisoformat(
+                parts[1].replace("Z", "+00:00").split(".")[0] + "+00:00"
+            )
+        except ValueError:
+            started = None
+    return {"running": running, "started": started}
+
+
+def read_toml_name():
+    try:
+        with open(SERVER_TOML, encoding="utf-8") as fh:
+            text = fh.read()
+    except OSError:
+        return "", ""
+    name = re.search(r'^name = "(.*)"$', text, re.M)
+    desc = re.search(r'^description = "(.*)"$', text, re.M)
+    return (name.group(1) if name else ""), (desc.group(1) if desc else "")
+
+
+
+# ------------------------------------------------------------------ config ---
+
+def toml_quote(value):
+    """TOML basic-string quoting: backslash, quote and control characters."""
+    out = []
+    for ch in value:
+        if ch == "\\":
+            out.append("\\\\")
+        elif ch == '"':
+            out.append('\\"')
+        elif ch == "\n":
+            out.append("\\n")
+        elif ch == "\r":
+            out.append("\\r")
+        elif ch == "\t":
+            out.append("\\t")
+        elif ord(ch) < 0x20 or ord(ch) == 0x7F:
+            out.append("\\u%04x" % ord(ch))
+        else:
+            out.append(ch)
+    return '"' + "".join(out) + '"'
+
+
+def _split_sections(text):
+    """[(section_name, [lines...])] with the preamble as section None."""
+    sections = [[None, []]]
+    for line in text.splitlines(True):
+        m = re.match(r"^\s*\[\s*([A-Za-z0-9_.-]+)\s*\]", line)
+        if m:
+            sections.append([m.group(1), [line]])
+        else:
+            sections[-1][1].append(line)
+    return sections
+
+
+def toml_get(text, section, key):
+    """Read one scalar value from a section (None, "list", ...)."""
+    for name, lines in _split_sections(text):
+        if name != section:
+            continue
+        for line in lines:
+            m = re.match(r"^\s*%s\s*=\s*(.+?)\s*(?:#.*)?$" % re.escape(key), line)
+            if m:
+                raw = m.group(1).strip()
+                if raw.startswith('"') and raw.endswith('"'):
+                    return (raw[1:-1]
+                            .replace('\\"', '"')
+                            .replace("\\\\", "\\"))
+                return raw
+    return None
+
+
+def toml_set(text, section, key, rendered_value, after=None):
+    """Replace (or insert) key = value in a section, leaving the rest alone."""
+    sections = _split_sections(text)
+    for entry in sections:
+        if entry[0] != section:
+            continue
+        lines = entry[1]
+        for i, line in enumerate(lines):
+            if re.match(r"^\s*%s\s*=" % re.escape(key), line):
+                # Keep any trailing comment on the line.
+                tail = ""
+                m = re.search(r"\s+(#.*)$", line)
+                if m:
+                    tail = "  " + m.group(1)
+                lines[i] = "%s = %s%s\n" % (key, rendered_value, tail)
+                return "".join("".join(e[1]) for e in sections)
+        # Not there: insert after the section header (or at the end of it),
+        # or straight after a named key so related settings stay together.
+        insert_at = 1 if lines and re.match(r"^\s*\[", lines[0]) else 0
+        if after:
+            for i, line in enumerate(lines):
+                if re.match(r"^\s*%s\s*=" % re.escape(after), line):
+                    insert_at = i + 1
+                    break
+        lines.insert(insert_at, "%s = %s\n" % (key, rendered_value))
+        return "".join("".join(e[1]) for e in sections)
+    # Section missing entirely: append it.
+    return text.rstrip("\n") + "\n\n[%s]\n%s = %s\n" % (section, key, rendered_value)
+
+
+CONFIG_FIELDS = {
+    # action name -> (section, toml key, kind, label)
+    "name":        ("list", "name",        "str",  "Server name"),
+    "description": ("list", "description", "str",  "Description"),
+    "tags":        ("list", "tags",        "list", "Tags (comma separated)"),
+    "max_players": (None,   "max_players", "int",  "Max players"),
+    "welcome":     (None,   "welcome",     "str",  "Welcome message"),
+}
+
+
+def read_config_file():
+    try:
+        with open(SERVER_TOML, encoding="utf-8") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+def toml_array_items(raw):
+    """'["eu", "chill"]' -> ['eu', 'chill']. Only plain one-line arrays."""
+    raw = (raw or "").strip()
+    if raw.startswith("[") and raw.endswith("]"):
+        raw = raw[1:-1]
+    items = []
+    for part in raw.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if part.startswith('"') and part.endswith('"'):
+            part = part[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+        items.append(part)
+    return items
+
+
+def config_snapshot():
+    """Current editable values, for the admin form."""
+    text = read_config_file()
+    out = {}
+    for name, (section, key, kind, _label) in CONFIG_FIELDS.items():
+        v = toml_get(text, section, key)
+        if v is None:
+            v = ""
+        elif kind == "list":
+            # the form edits tags as "eu, chill"; the file holds ["eu", "chill"]
+            v = ", ".join(toml_array_items(v))
+        out[name] = v
+    return out
+
+
+def validate(field, value):
+    """Return (ok, rendered, error). rendered is the TOML text to write."""
+    v = (value or "").strip()
+    kind = CONFIG_FIELDS[field][2]
+    if kind == "int":
+        if not re.match(r"^\d+$", v):
+            return False, None, "%s must be a whole number" % field
+        n = int(v)
+        lo, hi = (1, 64) if field == "max_players" else (0, 10 ** 6)
+        if not lo <= n <= hi:
+            return False, None, "%s must be between %d and %d" % (field, lo, hi)
+        return True, str(n), ""
+    if kind == "list":
+        items = [t.strip() for t in v.split(",") if t.strip()]
+        for t in items:
+            if len(t) > 24 or re.search(r"[\r\n]", t):
+                return False, None, "each tag must be one short word"
+        return True, "[" + ", ".join(toml_quote(t) for t in items) + "]", ""
+    # str
+    if re.search(r"[\r\n]", value or ""):
+        return False, None, "%s must be one line" % field
+    limit = {"name": 64, "description": 200, "welcome": 200}[field]
+    if len(v) > limit:
+        return False, None, "%s must be %d characters or fewer" % (field, limit)
+    if field == "name" and not v:
+        return False, None, "the server name cannot be empty"
+    return True, toml_quote(v), ""
+
+
+def wait_for_restart(before_started, timeout=90):
+    """Wait until the container has a new StartedAt and the console answers."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        time.sleep(2)
+        try:
+            out = subprocess.run(
+                ["docker", "inspect", "-f", "{{.State.StartedAt}}", CONTAINER],
+                capture_output=True, text=True, timeout=10).stdout.strip()
+        except Exception:
+            continue
+        if out and out != before_started:
+            break
+    # Container is up; now wait for the console to answer again.
+    while time.time() < deadline:
+        reply = console_ask("players", timeout=6)
+        if reply and "players" in reply:
+            return True
+        time.sleep(3)
+    return False
+
+
+def apply_config(field, value):
+    """One setting: a wrapper over apply_config_many."""
+    ok, message, error, errors = apply_config_many({field: value})
+    if errors and not error:
+        error = "; ".join("%s: %s" % (f, e) for f, e in errors.items())
+    return ok, message, error
+
+
+def _labels(fields):
+    """Human names for the fields in a save, for the message."""
+    return ", ".join(CONFIG_FIELDS[f][3].split(" (")[0].lower() for f in fields)
+
+
+def apply_config_many(values):
+    """Write any number of settings in ONE edit and ONE restart.
+
+    Everything is validated before anything is written, so a bad value cannot
+    restart the server for nothing. Returns (ok, message, error, errors).
+    """
+    rendered = {}
+    errors = {}
+    for field, value in values.items():
+        if field not in CONFIG_FIELDS:
+            errors[field] = "unknown setting: %s" % field
+            continue
+        ok, r, err = validate(field, value)
+        if ok:
+            rendered[field] = r
+        else:
+            errors[field] = err
+    if errors:
+        return False, "", "", errors
+
+    old_text = read_config_file()
+    new_text = old_text
+    changed = []
+    for field, r in rendered.items():
+        section, key = CONFIG_FIELDS[field][0], CONFIG_FIELDS[field][1]
+        if toml_get(old_text, section, key) == toml_get(
+                toml_set(new_text, section, key, r), section, key):
+            # already that value - leave the line (and its comment) alone
+            continue
+        changed.append(field)
+        new_text = toml_set(new_text, section, key, r)
+    if not changed:
+        return True, "nothing changed - the server already had those values", "", {}
+
+    before = docker("inspect", "-f", "{{.State.StartedAt}}", CONTAINER)
+    try:
+        with open(SERVER_TOML, "w", encoding="utf-8") as fh:
+            fh.write(new_text)
+    except OSError as exc:
+        return False, "", "could not write server.toml: %s" % exc, {}
+
+    # name/description/tags/max_players/welcome are read at boot only, so a
+    # restart is required. `restart` (not `restart now`) gives players the 30
+    # second warning.
+    console_ask("restart", timeout=6)
+
+    if wait_for_restart(before, timeout=90):
+        return True, "%s saved; server restarted" % _labels(changed), "", {}
+
+    # The new file would not start. Put it back and restart again.
+    try:
+        with open(SERVER_TOML, "w", encoding="utf-8") as fh:
+            fh.write(old_text)
+    except OSError:
+        pass
+    before = docker("inspect", "-f", "{{.State.StartedAt}}", CONTAINER)
+    console_ask("restart", timeout=6)
+    wait_for_restart(before, timeout=90)
+    return False, "", ("the server did not come back with that change (%s) - "
+                       "rolled back to the previous values" % _labels(changed)), {}
+
+
+WORLD_FIELDS = ("traffic", "people")
+
+
+def apply_world_setting(field, raw):
+    """`traffic` / `people`: apply it now and remember it for the next start.
+
+    The console command alone lasts until the server restarts (upstream says so),
+    so the same value is written to server.toml - no restart needed for either
+    half. `ambient off` still overrides both, which is why it is in the message.
+    """
+    if field not in WORLD_FIELDS:
+        return False, "", "unknown setting: %s" % field
+    value = parse_ratio(raw)
+    if value is None:
+        return False, "", ("%s must be a number from 0 to 1, or a percentage "
+                           "such as 60%% (got %r)" % (field, raw))
+    reply = console_ask("%s %s" % (field, "%g" % value), want="traffic",
+                        timeout=12)
+    if reply is None:
+        return False, "", "no reply from the server console"
+
+    text = read_config_file()
+    new_text = toml_set(text, None, field, render_float(value), after="ambient")
+    if new_text == text:
+        note = "server.toml already had %s = %s" % (field, render_float(value))
+    else:
+        try:
+            with open(SERVER_TOML, "w", encoding="utf-8") as fh:
+                fh.write(new_text)
+            note = "saved to server.toml for the next start"
+        except OSError as exc:
+            note = "server.toml not written: %s" % exc
+    world = parse_world(reply)
+    if world:
+        STATE["world"] = world
+    return True, "%s\n%s" % (reply, note), ""
+
+
+CONFIG_SAVE = {
+    "running": False,
+    "seq": 0,
+    "fields": [],
+    "values": {},
+    "ok": None,
+    "message": "",
+    "error": "",
+    "errors": {},
+    "started_at": 0,
+    "finished_at": 0,
+}
+_config_save_lock = threading.Lock()
+
+
+def config_save_status():
+    with _config_save_lock:
+        return dict(CONFIG_SAVE)
+
+
+def start_config_save(values):
+    """Validate now, restart+verify in a thread, report through config_save_status.
+
+    A save is slow: the file is written, the server restarts and the console
+    has to come back (measured ~34 s). Holding the browser's POST open for that
+    long is what made the panel look like it had done nothing at all, so the
+    POST returns at once with the save's seq and the panel polls
+    /api/admin/config until that seq has finished.
+    """
+    if not isinstance(values, dict) or not values:
+        return False, 0, "nothing to save", {}
+    clean = {}
+    errors = {}
+    for field, value in values.items():
+        if field not in CONFIG_FIELDS:
+            errors[field] = "unknown setting: %s" % field
+            continue
+        ok, _rendered, err = validate(field, value)
+        if ok:
+            clean[field] = value
+        else:
+            errors[field] = err
+    if errors:
+        return (False, 0,
+                "; ".join("%s: %s" % (f, e) for f, e in errors.items()), errors)
+    with _config_save_lock:
+        if CONFIG_SAVE["running"]:
+            return False, CONFIG_SAVE["seq"], \
+                "a save is already in progress - one at a time", {}
+        CONFIG_SAVE["seq"] += 1
+        seq = CONFIG_SAVE["seq"]
+        CONFIG_SAVE.update(running=True, fields=sorted(clean), values=clean,
+                           ok=None, message="", error="", errors={},
+                           started_at=time.time(), finished_at=0)
+    threading.Thread(target=_run_config_save, args=(clean,), daemon=True).start()
+    return True, seq, "", {}
+
+
+def _run_config_save(values):
+    try:
+        ok, message, error, errors = apply_config_many(values)
+    except Exception as exc:               # never leave the panel polling
+        ok, message, error, errors = False, "", "save failed: %s" % exc, {}
+    with _config_save_lock:
+        CONFIG_SAVE.update(running=False, ok=ok, message=message, error=error,
+                           errors=errors, finished_at=time.time())
+
+
+# -------------------------------------------------------------- branding ---
+#
+# What the public page shows besides the server's own name and description:
+# a logo, a community name and a list of links. Kept in
+# <DATA_DIR>/settings.json (not in server.toml - that file belongs to the game
+# server and gets rewritten by it).
+
+SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
+MAX_LOGO_BYTES = 512 * 1024
+LOGO_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+}
+DEFAULT_SETTINGS = {
+    "brand": "",        # community name next to the logo
+    "tagline": "",      # one line under it
+    "links": [],        # [{"label": "Discord", "url": "https://..."}]
+    "logo": "",         # file name inside DATA_DIR, "" for none
+}
+_settings_lock = threading.Lock()
+
+
+def load_settings():
+    """The panel's own settings, defaults filled in, never raises."""
+    out = dict(DEFAULT_SETTINGS)
+    out["links"] = []
+    try:
+        with open(SETTINGS_FILE, encoding="utf-8") as fh:
+            stored = json.load(fh)
+    except (OSError, ValueError):
+        return out
+    if isinstance(stored, dict):
+        for key in ("brand", "tagline", "logo"):
+            value = stored.get(key)
+            if isinstance(value, str):
+                out[key] = value.strip()
+        links = stored.get("links")
+        if isinstance(links, list):
+            for item in links:
+                if isinstance(item, dict) and item.get("label") and item.get("url"):
+                    out["links"].append({"label": str(item["label"])[:60],
+                                         "url": str(item["url"])[:500]})
+    return out
+
+
+def _write_settings(settings):
+    try:
+        os.makedirs(DATA_DIR, exist_ok=True)
+        tmp = SETTINGS_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(settings, fh, indent=2)
+        os.replace(tmp, SETTINGS_FILE)
+    except OSError as exc:
+        return "could not write %s: %s" % (SETTINGS_FILE, exc)
+    return ""
+
+
+def save_settings(brand=None, tagline=None, links=None):
+    """Patch the stored settings. Returns (ok, error)."""
+    with _settings_lock:
+        settings = load_settings()
+        if brand is not None:
+            settings["brand"] = str(brand).strip()[:80]
+        if tagline is not None:
+            settings["tagline"] = str(tagline).strip()[:200]
+        if links is not None:
+            clean = []
+            for item in links[:12]:
+                if not isinstance(item, dict):
+                    continue
+                label = str(item.get("label") or "").strip()[:60]
+                url = str(item.get("url") or "").strip()[:500]
+                if not label and not url:
+                    continue
+                if not label or not url:
+                    return False, "every link needs both a label and a URL"
+                if not re.match(r"^https?://", url, re.I):
+                    return False, ("link URLs must start with http:// or "
+                                   "https:// (%s)" % label)
+                clean.append({"label": label, "url": url})
+            settings["links"] = clean
+        error = _write_settings(settings)
+        return (not error), error
+
+
+def store_logo(data_url):
+    """Save an uploaded image. Returns (ok, error). "" removes the logo.
+
+    Only raster images: an SVG is a document that can carry script, and this
+    file is served from the same origin as the panel.
+    """
+    with _settings_lock:
+        settings = load_settings()
+        old = settings.get("logo") or ""
+        if not data_url:
+            settings["logo"] = ""
+            error = _write_settings(settings)
+            if not error and old:
+                _remove_logo_file(old)
+            return (not error), error
+        m = re.match(r"^data:([a-z]+/[a-z0-9.+-]+);base64,(.+)$", data_url, re.S)
+        if not m:
+            return False, "logo must be an uploaded image file"
+        mime, blob = m.group(1).lower(), m.group(2)
+        ext = next((e for e, t in LOGO_TYPES.items() if t == mime), None)
+        if ext is None:
+            return False, ("logo must be a PNG, JPEG, WEBP or GIF image "
+                           "(not %s)" % mime)
+        try:
+            raw = base64.b64decode(blob, validate=True)
+        except Exception:
+            return False, "logo upload is not valid base64"
+        if len(raw) > MAX_LOGO_BYTES:
+            return False, ("logo is %d kB, the limit is %d kB"
+                           % (len(raw) // 1024, MAX_LOGO_BYTES // 1024))
+        digest = hashlib.sha256(raw).hexdigest()[:12]
+        name = "logo-%s%s" % (digest, ext)
+        try:
+            os.makedirs(DATA_DIR, exist_ok=True)
+            with open(os.path.join(DATA_DIR, name), "wb") as fh:
+                fh.write(raw)
+        except OSError as exc:
+            return False, "could not save the logo: %s" % exc
+        settings["logo"] = name
+        error = _write_settings(settings)
+        if error:
+            return False, error
+        if old and old != name:
+            _remove_logo_file(old)
+        return True, ""
+
+
+def _remove_logo_file(name):
+    # only ever inside DATA_DIR, and only a name we wrote
+    if not re.match(r"^logo-[0-9a-f]{12}\.(png|jpg|jpeg|webp|gif)$", name or ""):
+        return
+    try:
+        os.unlink(os.path.join(DATA_DIR, name))
+    except OSError:
+        pass
+
+
+def logo_path():
+    """(path, content type) of the stored logo, or (None, None)."""
+    settings = load_settings()
+    name = settings.get("logo") or ""
+    if not name:
+        return None, None
+    if not re.match(r"^logo-[0-9a-f]{12}\.(png|jpg|jpeg|webp|gif)$", name):
+        return None, None
+    ext = os.path.splitext(name)[1].lower()
+    path = os.path.join(DATA_DIR, name)
+    if not os.path.isfile(path):
+        return None, None
+    return path, LOGO_TYPES.get(ext, "application/octet-stream")
+
+
+def branding_payload():
+    settings = load_settings()
+    return {
+        "brand": settings["brand"],
+        "tagline": settings["tagline"],
+        "links": settings["links"],
+        "has_logo": bool(settings["logo"]),
+        "logo_url": ("/logo?v=" + settings["logo"].split("-")[-1].split(".")[0]
+                     if settings["logo"] else ""),
+    }
+
+
+# ------------------------------------------------------- host utilisation ---
+#
+# What the operator wants to see in a game-server panel: is this box coping.
+# Read from /proc and statvfs - no dependency, no agent.
+
+HOST = {
+    "cpu_pct": None,
+    "load1": None,
+    "host_uptime": None,
+    "mem_total": None,
+    "mem_used": None,
+    "mem_pct": None,
+    "disk_total": None,
+    "disk_used": None,
+    "disk_pct": None,
+    "container_cpu_pct": None,
+    "container_mem": "",
+    "container_mem_pct": None,
+}
+_cpu_prev = [None, None]      # idle, total
+
+
+def _cpu_times():
+    try:
+        with open("/proc/stat", encoding="utf-8") as fh:
+            parts = fh.readline().split()[1:]
+        nums = [int(x) for x in parts]
+        idle = nums[3] + (nums[4] if len(nums) > 4 else 0)
+        return idle, sum(nums[:8])
+    except (OSError, ValueError, IndexError):
+        return None, None
+
+
+def sample_host():
+    """One reading, merged into HOST. CPU needs two samples, so the first
+    call only sets the baseline."""
+    idle, total = _cpu_times()
+    if idle is not None:
+        prev_idle, prev_total = _cpu_prev
+        _cpu_prev[0], _cpu_prev[1] = idle, total
+        if prev_total is not None and total > prev_total:
+            busy = (total - prev_total) - (idle - prev_idle)
+            HOST["cpu_pct"] = round(100.0 * busy / (total - prev_total), 1)
+    try:
+        HOST["load1"] = round(os.getloadavg()[0], 2)
+    except (OSError, AttributeError):
+        pass
+    try:
+        with open("/proc/uptime", encoding="utf-8") as fh:
+            HOST["host_uptime"] = int(float(fh.read().split()[0]))
+    except (OSError, ValueError):
+        pass
+    try:
+        with open("/proc/meminfo", encoding="utf-8") as fh:
+            info = {}
+            for line in fh:
+                key, _, rest = line.partition(":")
+                info[key] = int(rest.split()[0]) * 1024
+        total_mem = info.get("MemTotal")
+        avail = info.get("MemAvailable", info.get("MemFree"))
+        if total_mem and avail is not None:
+            HOST["mem_total"] = total_mem
+            HOST["mem_used"] = total_mem - avail
+            HOST["mem_pct"] = round(100.0 * HOST["mem_used"] / total_mem, 1)
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        target = DATA_DIR if os.path.isdir(DATA_DIR) else APP
+        st = os.statvfs(target)
+        total_disk = st.f_blocks * st.f_frsize
+        used = (st.f_blocks - st.f_bavail) * st.f_frsize
+        HOST["disk_total"] = total_disk
+        HOST["disk_used"] = used
+        HOST["disk_pct"] = (round(100.0 * used / total_disk, 1)
+                            if total_disk else None)
+    except OSError:
+        pass
+
+
+def sample_container():
+    """CPU% and memory of the game server container (docker stats, one shot)."""
+    out = docker("stats", "--no-stream", "--format",
+                 "{{.CPUPerc}}|{{.MemUsage}}|{{.MemPerc}}", CONTAINER, timeout=15)
+    if not out or "|" not in out:
+        return
+    parts = out.split("|")
+    try:
+        HOST["container_cpu_pct"] = float(parts[0].strip().rstrip("%"))
+    except ValueError:
+        HOST["container_cpu_pct"] = None
+    if len(parts) > 1:
+        HOST["container_mem"] = parts[1].strip()
+    if len(parts) > 2:
+        try:
+            HOST["container_mem_pct"] = float(parts[2].strip().rstrip("%"))
+        except ValueError:
+            HOST["container_mem_pct"] = None
+
+
+def host_payload():
+    return dict(HOST)
+
+
+def metrics_loop():
+    """A thread of its own, so a slow docker stats never delays the console."""
+    tick = 0
+    while True:
+        try:
+            sample_host()
+            if tick % 2 == 0:
+                sample_container()
+        except Exception:
+            pass
+        tick += 1
+        time.sleep(5)
+
+
+def build_number():
+    try:
+        with open(BUILD_FILE, encoding="utf-8") as fh:
+            m = re.search(r"pub const BUILD: u32 = (\d+)", fh.read())
+        return int(m.group(1)) if m else None
+    except OSError:
+        return None
+
+
+def cert_fingerprint():
+    """SHA-256 fingerprint of the server certificate, read with openssl."""
+    try:
+        out = subprocess.run(["openssl", "x509", "-in", CERT_FILE, "-noout",
+                              "-fingerprint", "-sha256"],
+                             capture_output=True, text=True, timeout=10)
+        m = re.search(r"=([0-9A-F:]+)", out.stdout)
+        return m.group(1) if m else ""
+    except Exception:
+        return ""
+
+
+def poller():
+    """Keep the cache fresh: two console commands every few seconds."""
+    last_who = 0.0
+    while True:
+        try:
+            reply = console_ask("players")
+            STATE["players"] = parse_players(reply)
+            STATE["seen"] = time.time()
+            STATE["error"] = "" if reply else "no reply from the server console"
+
+            now = time.time()
+            if now - last_who > 30:
+                who = parse_who(console_ask("who"))
+                if who:
+                    STATE["who"] = who
+                if not STATE["invite"]:
+                    STATE["invite"] = parse_invite(console_ask("invite"))
+                world = parse_world(console_ask("world"))
+                if world:
+                    STATE["world"] = world
+                STATE["fingerprint"] = cert_fingerprint()
+                last_who = now
+        except Exception as exc:            # never let this thread die
+            STATE["error"] = "poller: %s" % exc
+        time.sleep(5)
+
+
+def public_host():
+    """Where players connect. Configured, or the request's own Host header."""
+    return PUBLIC_HOST or _request_host() or "localhost"
+
+
+_request_host_ctx = threading.local()
+
+
+def _request_host():
+    return getattr(_request_host_ctx, "host", "") or ""
+
+
+def status_payload():
+    info = container_info()
+    name, desc = read_toml_name()
+    uptime = None
+    if info["running"] and info["started"]:
+        uptime = int((datetime.now(timezone.utc) - info["started"]).total_seconds())
+    return {
+        "name": name or "SixM server",
+        "description": desc,
+        "online": bool(info["running"]),
+        "uptime_seconds": uptime,
+        "players": STATE["players"],
+        "player_count": len(STATE["players"]),
+        "who": STATE["who"],
+        "invite": STATE["invite"],
+        "world": STATE["world"],
+        "address": "%s:%d" % (public_host(), GAME_PORT),
+        "fingerprint": STATE["fingerprint"],
+        "build": build_number(),
+        "console_seen_ago": int(time.time() - STATE["seen"]) if STATE["seen"] else None,
+        "error": STATE["error"],
+        "config": config_snapshot(),
+        "branding": branding_payload(),
+    }
+
+
+# ------------------------------------------------------------------ pages ---
+
+COMMON_CSS = ':root{\n  --bg:#080b11;--bg2:#0d1220;--panel:#111826;--panel2:#151d2e;\n  --edge:#1f2838;--edge2:#2b3750;\n  --ink:#e9eefb;--dim:#8b98b1;--dim2:#5f6d88;\n  --accent:#5b8cff;--accent2:#8b6cff;--accentdim:#1b2a4d;\n  --ok:#31d17f;--okdim:#0e2c1e;\n  --warn:#e9b24a;--warndim:#33280f;\n  --bad:#ff5f6d;--baddim:#37161b;\n  --r:14px;--r2:10px;\n  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;\n}\n*{box-sizing:border-box}\nhtml,body{height:100%}\nbody{margin:0;background:var(--bg);color:var(--ink);\n  font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;\n  -webkit-font-smoothing:antialiased}\na{color:var(--accent);text-decoration:none}\na:hover{text-decoration:underline}\nh1,h2,h3{margin:0}\n.mono{font-family:var(--mono)}\n.muted{color:var(--dim);font-size:13px}\n.dim2{color:var(--dim2)}\nbutton{font:inherit;color:var(--ink);background:var(--panel2);\n  border:1px solid var(--edge2);border-radius:var(--r2);padding:8px 14px;\n  cursor:pointer;transition:background .12s,border-color .12s,transform .06s}\nbutton:hover{background:#1c2639;border-color:#3a4a6b}\nbutton:active{transform:translateY(1px)}\nbutton:disabled{opacity:.55;cursor:default}\nbutton.primary{background:linear-gradient(180deg,#5b8cff,#3f6fe0);\n  border-color:#4a79e8;color:#fff;font-weight:600}\nbutton.primary:hover{background:linear-gradient(180deg,#6b98ff,#4a79ea)}\nbutton.danger{background:#2a1218;border-color:#5a2630;color:#ffb3ba}\nbutton.danger:hover{background:#38161e}\nbutton.ghost{background:transparent;border-color:transparent;color:var(--dim)}\nbutton.ghost:hover{background:var(--panel2);color:var(--ink)}\ninput,select,textarea{font:inherit;color:var(--ink);background:#0c1220;\n  border:1px solid var(--edge2);border-radius:var(--r2);padding:9px 11px;\n  outline:none;transition:border-color .12s,box-shadow .12s}\ninput:focus,select:focus,textarea:focus{border-color:var(--accent);\n  box-shadow:0 0 0 3px rgba(91,140,255,.16)}\ninput::placeholder{color:var(--dim2)}\ninput[type=range]{padding:0;background:transparent;border:0;box-shadow:none;\n  accent-color:var(--accent);height:22px}\ninput[type=file]{padding:6px}\n.flex{display:flex;gap:10px;flex-wrap:wrap;align-items:center}\n.grow{flex:1;min-width:200px}\n.spacer{height:10px}\n\n/* ---- pills ---- */\n.pill{display:inline-flex;align-items:center;gap:7px;padding:4px 12px;\n  border-radius:999px;font-size:12.5px;font-weight:600;border:1px solid;\n  white-space:nowrap}\n.pill .dot{width:8px;height:8px;border-radius:50%;background:currentColor;\n  box-shadow:0 0 0 3px rgba(255,255,255,.06)}\n.pill.on{color:var(--ok);border-color:#1d5b3d;background:var(--okdim)}\n.pill.off{color:var(--bad);border-color:#5a2630;background:var(--baddim)}\n.pill.neutral{color:var(--dim);border-color:var(--edge2);background:var(--panel2)}\n\n/* ---- cards ---- */\n.card{background:linear-gradient(180deg,var(--panel),var(--panel2));\n  border:1px solid var(--edge);border-radius:var(--r);padding:18px 20px;\n  box-shadow:0 1px 2px rgba(0,0,0,.35),0 10px 30px -22px rgba(0,0,0,.9)}\n.card>h2{font-size:11.5px;letter-spacing:.1em;text-transform:uppercase;\n  color:var(--dim);margin:0 0 14px;font-weight:700}\n.card>h2 .hint{float:right;text-transform:none;letter-spacing:0;\n  font-weight:500;color:var(--dim2);font-size:12px}\n.row{display:flex;justify-content:space-between;gap:16px;padding:9px 0;\n  border-bottom:1px solid var(--edge);align-items:center}\n.row:last-of-type{border-bottom:0}\n.k{color:var(--dim);font-size:13.5px}\n.v{font-family:var(--mono);font-size:13px;text-align:right;\n  word-break:break-word}\n\n/* ---- logo / brand ---- */\n.logo{width:42px;height:42px;border-radius:11px;object-fit:cover;\n  border:1px solid var(--edge2);background:#0d1424;flex:none}\n.logo.badge{display:flex;align-items:center;justify-content:center;\n  font-weight:800;font-size:15px;letter-spacing:.02em;color:#cfe0ff;\n  background:linear-gradient(140deg,#1b2a4d,#2a2350);border-color:#33436a}\n.brand{display:flex;align-items:center;gap:13px;min-width:0}\n.brandname{font-weight:700;font-size:15.5px;line-height:1.25;\n  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n.brandsub{color:var(--dim);font-size:12.5px;line-height:1.3;\n  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n\n/* ---- players ---- */\n.players{list-style:none;margin:0;padding:0}\n.players li{display:flex;align-items:center;gap:12px;padding:9px 0;\n  border-bottom:1px solid var(--edge)}\n.players li:last-child{border-bottom:0}\n.avatar{width:30px;height:30px;border-radius:9px;flex:none;display:flex;\n  align-items:center;justify-content:center;font-size:12px;font-weight:700;\n  color:#cfe0ff;background:linear-gradient(140deg,#1d2c50,#2a2350);\n  border:1px solid #2f3d5e}\n.players .pname{font-weight:600}\n.players .pmeta{color:var(--dim2);font-size:12px;font-family:var(--mono);\n  margin-left:auto}\n\n/* ---- toast / errors ---- */\n.toast{position:sticky;top:10px;z-index:20;display:none;\n  background:var(--panel2);border:1px solid var(--edge2);border-radius:var(--r2);\n  padding:12px 14px;margin:0 0 14px;box-shadow:0 12px 30px -18px #000}\n.toast.ok{border-color:#1d5b3d;background:linear-gradient(180deg,#10261c,#0e1f18)}\n.toast.bad{border-color:#5a2630;background:linear-gradient(180deg,#2a1218,#201015)}\n.toast b{font-size:13.5px}\n.toast span{display:block;margin-top:5px;font-family:var(--mono);font-size:12px;\n  color:var(--dim);white-space:pre-wrap;word-break:break-word;\n  max-height:150px;overflow:auto}\npre.reply{margin:0;white-space:pre-wrap;word-break:break-word;\n  font-family:var(--mono);font-size:12.2px;color:var(--dim);\n  max-height:190px;overflow:auto}\n\n/* ===================== public page ===================== */\nbody.pub{background:\n  radial-gradient(1100px 520px at 12% -12%,#16233f 0%,transparent 60%),\n  radial-gradient(900px 460px at 88% -6%,#221a44 0%,transparent 58%),\n  var(--bg)}\n.topbar{display:flex;align-items:center;justify-content:space-between;\n  gap:18px;padding:22px 30px;max-width:1120px;margin:0 auto}\n.topright{display:flex;align-items:center;gap:12px}\n.pubwrap{max-width:1120px;margin:0 auto;padding:0 30px 64px}\n.hero{display:flex;align-items:flex-end;justify-content:space-between;\n  gap:24px;flex-wrap:wrap;margin:8px 0 22px}\n.hero h1{font-size:30px;line-height:1.15;letter-spacing:-.02em}\n.hero p{margin:8px 0 0;color:var(--dim);font-size:15px;max-width:62ch}\n.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));\n  gap:14px;margin:0 0 14px}\n.stat{background:linear-gradient(180deg,var(--panel),var(--panel2));\n  border:1px solid var(--edge);border-radius:var(--r);padding:15px 17px}\n.stat .lbl{font-size:11px;letter-spacing:.1em;text-transform:uppercase;\n  color:var(--dim2);font-weight:700}\n.stat .val{font-size:27px;font-weight:700;letter-spacing:-.02em;margin-top:8px;\n  line-height:1.1}\n.stat .sub{color:var(--dim);font-size:12.5px;margin-top:4px}\n.cols{display:grid;grid-template-columns:1.05fr .95fr;gap:14px;align-items:start}\n@media(max-width:820px){.cols{grid-template-columns:1fr}\n  .topbar{padding:18px 18px}.pubwrap{padding:0 18px 48px}}\n.copyrow{display:flex;align-items:center;gap:10px;justify-content:space-between;\n  padding:10px 0;border-bottom:1px solid var(--edge)}\n.copyrow:last-child{border-bottom:0}\n.copyrow .cv{font-family:var(--mono);font-size:13px;word-break:break-all}\n.links{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0 0}\n.links a{display:inline-flex;align-items:center;gap:8px;padding:9px 15px;\n  border-radius:var(--r2);background:var(--panel2);border:1px solid var(--edge2);\n  color:var(--ink);font-size:13.5px;font-weight:600}\n.links a:hover{border-color:var(--accent);text-decoration:none;\n  background:#1a2540}\ndetails.det{margin-top:12px}\ndetails.det summary{cursor:pointer;color:var(--dim);font-size:12.5px;\n  list-style:none}\ndetails.det summary::-webkit-details-marker{display:none}\ndetails.det summary::before{content:"\\\\25B8 ";color:var(--dim2)}\ndetails.det[open] summary::before{content:"\\\\25BE "}\ndetails.det .fp{font-family:var(--mono);font-size:11.5px;color:var(--dim2);\n  word-break:break-all;margin-top:8px;line-height:1.6}\nfooter.pub{margin-top:26px;color:var(--dim2);font-size:12.5px;display:flex;\n  gap:8px;align-items:center;justify-content:center;flex-wrap:wrap}\nfooter.pub a{color:var(--dim)}\n.empty{color:var(--dim2);font-size:13.5px;padding:10px 0}\n\n/* ===================== admin page ===================== */\nbody.adm{background:var(--bg)}\n.shell{display:grid;grid-template-columns:252px minmax(0,1fr);min-height:100vh}\n.side{background:linear-gradient(180deg,#0c1220,#0a0e19);\n  border-right:1px solid var(--edge);padding:20px 16px;\n  display:flex;flex-direction:column;gap:18px;position:sticky;top:0;\n  height:100vh}\n.side .brand{padding:0 4px 4px}\nnav.tabs{display:flex;flex-direction:column;gap:3px}\nnav.tabs button{text-align:left;background:transparent;border:1px solid transparent;\n  border-radius:var(--r2);padding:10px 12px;color:var(--dim);font-size:14px;\n  font-weight:600}\nnav.tabs button:hover{background:var(--panel);color:var(--ink)}\nnav.tabs button.on{background:linear-gradient(90deg,#16233f,#131b2c);\n  color:var(--ink);border-color:#26344f;\n  box-shadow:inset 2px 0 0 var(--accent)}\n.sidefoot{margin-top:auto;color:var(--dim2);font-size:12px;line-height:1.7;\n  border-top:1px solid var(--edge);padding-top:14px}\n.main{padding:26px 30px 70px;max-width:1020px;width:100%}\n.mhead{display:flex;align-items:center;justify-content:space-between;gap:16px;\n  flex-wrap:wrap;margin-bottom:18px}\n.mhead h1{font-size:21px;letter-spacing:-.01em}\n.pane{display:none}\n.pane.on{display:block}\n@media(max-width:900px){\n  .shell{grid-template-columns:1fr}\n  .side{position:static;height:auto;flex-direction:row;align-items:center;\n    gap:12px;padding:12px 14px;overflow-x:auto}\n  nav.tabs{flex-direction:row;gap:6px}\n  nav.tabs button{white-space:nowrap}\n  .sidefoot,.side .brandsub{display:none}\n  .main{padding:18px 16px 60px}\n}\n/* metric bars */\n.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));\n  gap:14px;margin-bottom:14px}\n.metric{background:linear-gradient(180deg,var(--panel),var(--panel2));\n  border:1px solid var(--edge);border-radius:var(--r);padding:15px 17px}\n.metric .lbl{font-size:11px;letter-spacing:.1em;text-transform:uppercase;\n  color:var(--dim2);font-weight:700;display:flex;justify-content:space-between}\n.metric .val{font-size:24px;font-weight:700;margin:7px 0 9px;\n  letter-spacing:-.02em}\n.bar{height:6px;border-radius:99px;background:#0b1120;overflow:hidden;\n  border:1px solid var(--edge)}\n.bar>i{display:block;height:100%;width:0;border-radius:99px;\n  background:linear-gradient(90deg,var(--accent),var(--accent2));\n  transition:width .4s ease}\n.bar.warn>i{background:linear-gradient(90deg,#e9b24a,#e08a3c)}\n.bar.bad>i{background:linear-gradient(90deg,#ff5f6d,#e0455f)}\n.metric .sub{color:var(--dim);font-size:12.5px;margin-top:8px;\n  font-family:var(--mono)}\n/* misc admin bits */\n.linkrow{display:flex;gap:10px;align-items:center;margin-bottom:9px}\n.linkrow input:first-child{flex:0 0 172px}\n.linkrow input:last-of-type{flex:1;min-width:160px}\n.svgprev{width:64px;height:64px;border-radius:12px;border:1px solid var(--edge2);\n  background:#0d1424;object-fit:cover}\n.split{display:grid;grid-template-columns:1fr 1fr;gap:14px}\n@media(max-width:760px){.split{grid-template-columns:1fr}}\n.tag{display:inline-block;padding:2px 9px;border-radius:6px;font-size:11.5px;\n  font-weight:700;letter-spacing:.04em;text-transform:uppercase;\n  background:var(--accentdim);color:#9fc0ff;border:1px solid #2b4270}\n'
+
+PUBLIC_HTML = '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">\n<meta name="viewport" content="width=device-width,initial-scale=1">\n<meta name="theme-color" content="#080b11">\n<meta name="description" content="__DESC__">\n<title>__TITLE__</title>\n<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 32 32\'%3E%3Crect width=\'32\' height=\'32\' rx=\'7\' fill=\'%23111826\'/%3E%3Ccircle cx=\'16\' cy=\'16\' r=\'7\' fill=\'%235b8cff\'/%3E%3C/svg%3E">\n<style>__CSS__</style></head>\n<body class="pub">\n\n<header class="topbar">\n  <div class="brand">\n    __LOGO__\n    <div>\n      <div class="brandname" id="brandName">__BRAND__</div>\n      <div class="brandsub" id="tagline">__TAGLINE__</div>\n    </div>\n  </div>\n  <div class="topright">\n    <span class="pill neutral" id="statePill"><span class="dot"></span><span id="stateText">Checking&hellip;</span></span>\n  </div>\n</header>\n\n<div class="pubwrap">\n\n  <section class="hero">\n    <div>\n      <h1 id="name">__NAME__</h1>\n      <p id="desc">__DESC__</p>\n    </div>\n  </section>\n\n  <section class="stats">\n    <div class="stat">\n      <div class="lbl">Players online</div>\n      <div class="val" id="pcount">0</div>\n      <div class="sub" id="pmax">&nbsp;</div>\n    </div>\n    <div class="stat">\n      <div class="lbl">Uptime</div>\n      <div class="val" id="uptime">&ndash;</div>\n      <div class="sub">since the last restart</div>\n    </div>\n    <div class="stat">\n      <div class="lbl">Who can join</div>\n      <div class="val" id="who" style="font-size:21px">&ndash;</div>\n      <div class="sub" id="whonote">&nbsp;</div>\n    </div>\n    <div class="stat">\n      <div class="lbl">Build</div>\n      <div class="val" id="build">&ndash;</div>\n      <div class="sub">SixM server build</div>\n    </div>\n  </section>\n\n  <section class="cols">\n    <div class="card">\n      <h2>Players</h2>\n      <ul class="players" id="players"><li class="empty">Nobody connected right now.</li></ul>\n    </div>\n\n    <div class="card">\n      <h2>How to join</h2>\n      <div class="copyrow">\n        <div>\n          <div class="k">Server address</div>\n          <div class="cv" id="addr">&ndash;</div>\n        </div>\n        <button onclick="copyText(\'addr\',this)">Copy</button>\n      </div>\n      <div class="copyrow">\n        <div>\n          <div class="k">Invite code</div>\n          <div class="cv" id="invite">&ndash;</div>\n        </div>\n        <button onclick="copyText(\'invite\',this)">Copy</button>\n      </div>\n      <details class="det">\n        <summary>Server certificate fingerprint</summary>\n        <div class="fp" id="fp">&ndash;</div>\n      </details>\n      <p class="muted" style="margin:14px 0 0">\n        In game press <span class="mono">F8</span> for the server browser, or\n        <span class="mono">F9</span> for the console and enter the invite code.\n      </p>\n    </div>\n  </section>\n\n  <section class="links" id="links">__LINKS__</section>\n\n  <footer class="pub">\n    <span>Status page for a SixM server &middot;</span>\n    <a href="https://github.com/traidy2222/sixm" rel="noopener">SixM by traidy2222</a>\n    <span>&middot;</span>\n    <a href="/admin">Admin</a>\n  </footer>\n</div>\n\n<script>\nconst WHONOTE = {home:\'this PC and home network\', friends:\'private, invite code only\',\n                 private:\'private, invite code only\', everyone:\'public server list\'};\nfunction esc(s){return String(s === undefined || s === null ? \'\' : s)\n  .replace(/[&<>"]/g,c=>({\'&\':\'&amp;\',\'<\':\'&lt;\',\'>\':\'&gt;\',\'"\':\'&quot;\'}[c]))}\nfunction fmtUp(s){\n  if(s===null||s===undefined) return \'-\';\n  const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);\n  if(d) return d+\'d \'+h+\'h\'; if(h) return h+\'h \'+m+\'m\';\n  return m+\'m \'+(s%60)+\'s\';\n}\nfunction initials(name){\n  const bits = String(name||\'S\').trim().split(/\\s+/).slice(0,2);\n  return bits.map(b=>b[0]||\'\').join(\'\').toUpperCase() || \'S\';\n}\nfunction copyText(id, btn){\n  const text = document.getElementById(id).textContent.trim();\n  if(!text || text === \'-\') return;\n  const done = () => { const old = btn.textContent; btn.textContent = \'Copied\';\n                       setTimeout(()=>btn.textContent = old, 1200); };\n  if(navigator.clipboard && navigator.clipboard.writeText){\n    navigator.clipboard.writeText(text).then(done).catch(()=>fallbackCopy(text,done));\n  } else fallbackCopy(text,done);\n}\nfunction fallbackCopy(text, done){\n  const ta = document.createElement(\'textarea\');\n  ta.value = text; document.body.appendChild(ta); ta.select();\n  try{ document.execCommand(\'copy\'); done(); }catch(e){}\n  document.body.removeChild(ta);\n}\nfunction renderLinks(links){\n  const box = document.getElementById(\'links\');\n  if(!box) return;\n  box.innerHTML = (links || []).map(l =>\n    \'<a href="\'+esc(l.url)+\'" target="_blank" rel="noopener noreferrer">\'+\n    esc(l.label)+\'</a>\').join(\'\');\n  box.style.display = (links && links.length) ? \'flex\' : \'none\';\n}\nfunction renderBranding(b){\n  if(!b) return;\n  const bn = document.getElementById(\'brandName\');\n  const tl = document.getElementById(\'tagline\');\n  if(bn && b.brand) bn.textContent = b.brand;\n  if(tl && b.tagline !== undefined) tl.textContent = b.tagline;\n  renderLinks(b.links);\n}\nasync function tick(){\n  try{\n    const s = await (await fetch(\'/api/status\',{cache:\'no-store\'})).json();\n    document.getElementById(\'name\').textContent = s.name;\n    document.getElementById(\'desc\').textContent = s.description || \'\';\n    document.title = (s.branding && s.branding.brand)\n      ? s.branding.brand + \' - \' + s.name : s.name;\n\n    const pill = document.getElementById(\'statePill\');\n    pill.className = \'pill \' + (s.online ? \'on\' : \'off\');\n    document.getElementById(\'stateText\').textContent = s.online ? \'Online\' : \'Offline\';\n\n    document.getElementById(\'uptime\').textContent = fmtUp(s.uptime_seconds);\n    document.getElementById(\'pcount\').textContent = s.player_count;\n    document.getElementById(\'pmax\').textContent = s.config && s.config.max_players\n      ? \'of \' + s.config.max_players + \' slots\' : \'\';\n    document.getElementById(\'build\').textContent = s.build || \'-\';\n    document.getElementById(\'who\').textContent = s.who || \'-\';\n    document.getElementById(\'whonote\').textContent = WHONOTE[s.who] || \'\';\n    document.getElementById(\'addr\').textContent = s.address;\n    document.getElementById(\'fp\').textContent = s.fingerprint || \'-\';\n    document.getElementById(\'invite\').textContent = s.invite || \'-\';\n\n    const ul = document.getElementById(\'players\');\n    if(!s.players.length){\n      ul.innerHTML = \'<li class="empty">Nobody connected right now.</li>\';\n    } else {\n      ul.innerHTML = s.players.map(p =>\n        \'<li><span class="avatar">\'+esc(initials(p.name))+\'</span>\'+\n        \'<span class="pname">\'+esc(p.name)+\'</span>\'+\n        \'<span class="pmeta">#\'+p.id+\' &middot; \'+esc(p.key)+\'</span></li>\').join(\'\');\n    }\n    renderBranding(s.branding);\n  }catch(e){}\n}\ntick(); setInterval(tick, 5000);\n</script>\n</body></html>\n'
+
+ADMIN_HTML = '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">\n<meta name="viewport" content="width=device-width,initial-scale=1">\n<meta name="theme-color" content="#080b11">\n<title>Admin &mdash; __NAME__</title>\n<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 32 32\'%3E%3Crect width=\'32\' height=\'32\' rx=\'7\' fill=\'%23111826\'/%3E%3Ccircle cx=\'16\' cy=\'16\' r=\'7\' fill=\'%235b8cff\'/%3E%3C/svg%3E">\n<style>__CSS__</style></head>\n<body class="adm">\n<div class="shell">\n\n  <aside class="side">\n    <div class="brand">\n      <span id="sideLogoBox">__LOGO__</span>\n      <div>\n        <div class="brandname" id="sideBrand">__BRAND__</div>\n        <div class="brandsub" id="name2">__NAME__</div>\n      </div>\n    </div>\n    <nav class="tabs" id="tabs">\n      <button data-pane="overview" class="on">Overview</button>\n      <button data-pane="players">Players</button>\n      <button data-pane="settings">Server settings</button>\n      <button data-pane="world">World</button>\n      <button data-pane="branding">Branding</button>\n      <button data-pane="updates">Updates</button>\n      <button data-pane="admins">Admins</button>\n    </nav>\n    <div class="sidefoot">\n      signed in as <span class="mono">__USER__</span><br>\n      <a href="/" target="_blank" rel="noopener">public page</a> &middot;\n      <a href="/admin/logout">sign out</a>\n    </div>\n  </aside>\n\n  <main class="main">\n    <div class="mhead">\n      <h1 id="name">__NAME__</h1>\n      <span class="pill neutral" id="statePill"><span class="dot"></span><span id="stateText">&hellip;</span></span>\n    </div>\n\n    <div class="toast" id="toast"><b id="toastTitle"></b><span id="toastText"></span></div>\n\n    <!-- ================= overview ================= -->\n    <section class="pane on" data-pane="overview">\n      <div class="metrics">\n        <div class="metric">\n          <div class="lbl"><span>CPU</span><span id="cpuTag" class="tag" style="display:none">host</span></div>\n          <div class="val" id="hostCpu">&ndash;</div>\n          <div class="bar" id="hostCpuBar"><i></i></div>\n          <div class="sub" id="hostLoad">&ndash;</div>\n        </div>\n        <div class="metric">\n          <div class="lbl"><span>Memory</span></div>\n          <div class="val" id="hostMem">&ndash;</div>\n          <div class="bar" id="hostMemBar"><i></i></div>\n          <div class="sub" id="hostMemSub">&ndash;</div>\n        </div>\n        <div class="metric">\n          <div class="lbl"><span>Storage</span></div>\n          <div class="val" id="hostDisk">&ndash;</div>\n          <div class="bar" id="hostDiskBar"><i></i></div>\n          <div class="sub" id="hostDiskSub">&ndash;</div>\n        </div>\n        <div class="metric">\n          <div class="lbl"><span>Game container</span></div>\n          <div class="val" id="ctCpu">&ndash;</div>\n          <div class="bar" id="ctMemBar"><i></i></div>\n          <div class="sub" id="ctMem">&ndash;</div>\n        </div>\n      </div>\n\n      <div class="card">\n        <h2>Server control</h2>\n        <div class="row"><span class="k">State</span><span class="v" id="state2">&ndash;</span></div>\n        <div class="row"><span class="k">Uptime</span><span class="v" id="uptime">&ndash;</span></div>\n        <div class="row"><span class="k">Console reply age</span><span class="v" id="seen">&ndash;</span></div>\n        <div class="row"><span class="k">Host uptime</span><span class="v" id="hostUp">&ndash;</span></div>\n        <div class="spacer"></div>\n        <div class="flex">\n          <button onclick="act(this,\'restart\')">Restart</button>\n          <button onclick="act(this,\'restart_now\')">Restart now</button>\n          <button onclick="act(this,\'restart_cancel\')">Cancel restart</button>\n        </div>\n        <p class="muted" style="margin:12px 0 0">\n          <span class="mono">Restart</span> warns players in game and gives them 30\n          seconds. <span class="mono">Restart now</span> does not.</p>\n      </div>\n\n      <div class="card">\n        <h2>Who can join</h2>\n        <div class="flex">\n          <select id="whosel" onchange="whoTouched=true">\n            <option value="home">home &mdash; this PC and home network</option>\n            <option value="friends">friends &mdash; private, invite code only</option>\n            <option value="everyone">everyone &mdash; public server list</option>\n          </select>\n          <button class="primary" id="whoSet" onclick="act(this,\'who\', document.getElementById(\'whosel\').value)">Set</button>\n          <span class="muted">the server reports <span class="mono" id="who">&ndash;</span></span>\n        </div>\n        <p class="muted" style="margin:12px 0 0">\n          Takes effect immediately, no restart. Invite code:\n          <span class="mono" id="invite">&ndash;</span></p>\n      </div>\n\n      <div class="card">\n        <h2>Last action</h2>\n        <pre class="reply" id="reply">-</pre>\n      </div>\n    </section>\n\n    <!-- ================= players ================= -->\n    <section class="pane" data-pane="players">\n      <div class="card">\n        <h2>Connected players <span class="hint" id="pcountHint"></span></h2>\n        <ul class="players" id="players"><li class="empty">Nobody connected.</li></ul>\n      </div>\n\n      <div class="card">\n        <h2>Announce</h2>\n        <div class="flex">\n          <input id="msg" class="grow" placeholder="message to every player in game">\n          <button onclick="act(this,\'announce\', document.getElementById(\'msg\').value)">Send</button>\n        </div>\n      </div>\n\n      <div class="card">\n        <h2>Kick / ban</h2>\n        <div class="flex">\n          <input id="kickid" placeholder="#id" style="width:88px">\n          <input id="kickreason" class="grow" placeholder="reason (shown to the player)">\n          <button onclick="act(this,\'kick\', document.getElementById(\'kickid\').value, document.getElementById(\'kickreason\').value)">Kick</button>\n          <button class="danger" onclick="act(this,\'ban\', document.getElementById(\'kickid\').value, document.getElementById(\'kickreason\').value)">Ban</button>\n        </div>\n        <p class="muted" style="margin:12px 0 0">The <span class="mono">#id</span> is\n          the number beside the name in the list above.</p>\n      </div>\n    </section>\n\n    <!-- ================= settings ================= -->\n    <section class="pane" data-pane="settings">\n      <div class="card">\n        <h2>Server details <span class="hint">one Save &middot; restarts the server</span></h2>\n        <p class="muted" style="margin:0 0 14px">\n          Read from <span class="mono">server.toml</span> and kept in step with it.\n          A field you are typing in is never overwritten. Saving writes every changed\n          field in one go and restarts the server so it picks them up &mdash; players\n          are warned in game first.</p>\n        <div class="row"><span class="k" style="flex:0 0 150px">Name</span>\n          <input id="cfgName" class="grow" maxlength="64" oninput="markDirty(\'name\')"></div>\n        <div class="row"><span class="k" style="flex:0 0 150px">Description</span>\n          <input id="cfgDesc" class="grow" maxlength="200" oninput="markDirty(\'description\')"></div>\n        <div class="row"><span class="k" style="flex:0 0 150px">Tags</span>\n          <input id="cfgTags" class="grow" placeholder="eu, chill" oninput="markDirty(\'tags\')"></div>\n        <div class="row"><span class="k" style="flex:0 0 150px">Max players</span>\n          <input id="cfgMax" style="width:96px" maxlength="2" inputmode="numeric" oninput="markDirty(\'max_players\')"></div>\n        <div class="row"><span class="k" style="flex:0 0 150px">Welcome message</span>\n          <input id="cfgWelcome" class="grow" maxlength="200" placeholder="shown only to the player who joins" oninput="markDirty(\'welcome\')"></div>\n        <div class="spacer"></div>\n        <div class="flex">\n          <button class="primary" onclick="saveDetails(this)">Save</button>\n          <button onclick="reloadFields()">Reload from server</button>\n          <span class="muted" id="dirtyNote" style="display:none">unsaved changes</span>\n        </div>\n      </div>\n    </section>\n\n    <!-- ================= world ================= -->\n    <section class="pane" data-pane="world">\n      <div class="card">\n        <h2>Traffic and pedestrians <span class="hint">applies live, no restart</span></h2>\n        <p class="muted" style="margin:0 0 14px">\n          Free roam only. <b>Apply</b> sends the value to the running server and\n          writes it to <span class="mono">server.toml</span> so it survives the next\n          restart. <span class="mono">Ambient off</span> overrides both.</p>\n        <div class="row"><span class="k" style="flex:0 0 130px">Traffic</span>\n          <input id="trafficR" type="range" min="0" max="100" step="5" class="grow" oninput="markWDirty(\'traffic\')">\n          <span class="v" id="trafficV" style="min-width:52px">-</span></div>\n        <div class="row"><span class="k" style="flex:0 0 130px">Pedestrians</span>\n          <input id="peopleR" type="range" min="0" max="100" step="5" class="grow" oninput="markWDirty(\'people\')">\n          <span class="v" id="peopleV" style="min-width:52px">-</span></div>\n        <div class="spacer"></div>\n        <div class="flex">\n          <button class="primary" onclick="applyWorld(this)">Apply</button>\n          <span class="muted" id="worldNote">the server reports: -</span>\n        </div>\n      </div>\n\n      <div class="card">\n        <h2>Time and weather</h2>\n        <div class="flex" style="margin-bottom:12px">\n          <input id="time" placeholder="HH:MM" style="width:104px">\n          <button onclick="act(this,\'time\', document.getElementById(\'time\').value)">Set time</button>\n          <span class="muted">in-game clock, e.g. <span class="mono">14:30</span></span>\n        </div>\n        <div class="flex" style="margin-bottom:12px">\n          <input id="weather" class="grow" placeholder="sunny / clear / rain / cycle / none">\n          <button onclick="act(this,\'weather\', document.getElementById(\'weather\').value)">Set weather</button>\n        </div>\n        <div class="flex">\n          <button onclick="act(this,\'ambient\',\'on\')">Ambient on</button>\n          <button onclick="act(this,\'ambient\',\'off\')">Ambient off</button>\n          <span class="muted">game traffic and pedestrians</span>\n        </div>\n      </div>\n    </section>\n\n    <!-- ================= branding ================= -->\n    <section class="pane" data-pane="branding">\n      <div class="card">\n        <h2>Logo</h2>\n        <div class="flex">\n          <img class="svgprev" id="logoPreview" alt="" style="display:none">\n          <span class="logo badge" id="logoBadge">SM</span>\n          <input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp,image/gif" class="grow">\n          <button class="primary" onclick="saveLogo(this)">Upload logo</button>\n          <button class="danger" onclick="removeLogo(this)">Remove</button>\n        </div>\n        <p class="muted" style="margin:12px 0 0">\n          Shown on the public page and in this panel\'s sidebar. PNG, JPEG, WEBP or\n          GIF, up to 512&nbsp;kB; square looks best.</p>\n      </div>\n\n      <div class="card">\n        <h2>Name and tagline</h2>\n        <div class="row"><span class="k" style="flex:0 0 130px">Community name</span>\n          <input id="brandInput" class="grow" maxlength="80" placeholder="shown next to the logo"></div>\n        <div class="row"><span class="k" style="flex:0 0 130px">Tagline</span>\n          <input id="taglineInput" class="grow" maxlength="200" placeholder="one line under it"></div>\n      </div>\n\n      <div class="card">\n        <h2>Links <span class="hint">Discord, website, community</span></h2>\n        <div id="linksBox"></div>\n        <div class="flex" style="margin-top:10px">\n          <button onclick="addLinkRowClick()">Add link</button>\n          <button class="primary" onclick="saveBranding(this)">Save</button>\n        </div>\n        <p class="muted" style="margin:12px 0 0">\n          Rows with an empty label and URL are ignored. URLs must start with\n          <span class="mono">http://</span> or <span class="mono">https://</span>.</p>\n      </div>\n    </section>\n\n    <!-- ================= updates ================= -->\n    <section class="pane" data-pane="updates">\n      <div class="card">\n        <h2>Upstream updates</h2>\n        <div class="row"><span class="k">Installed</span><span class="v" id="updInstalled">&ndash;</span></div>\n        <div class="row"><span class="k">Upstream</span><span class="v" id="updLatest">&ndash;</span></div>\n        <div class="row"><span class="k">Status</span><span class="v" id="updState">checking&hellip;</span></div>\n        <div class="spacer"></div>\n        <div class="flex">\n          <button onclick="checkUpdate(true)">Check for updates</button>\n          <button class="primary" id="updBtn" onclick="startUpdate()" disabled>Update</button>\n        </div>\n        <p class="muted" style="margin:12px 0 0">\n          Runs your <span class="mono">update.sh</span>. Updating can change the\n          client protocol &mdash; players may need the matching game mod.</p>\n        <pre class="reply" id="updLog" style="display:none;margin-top:12px"></pre>\n      </div>\n    </section>\n\n    <!-- ================= admins ================= -->\n    <section class="pane" data-pane="admins">\n      <div class="card">\n        <h2>Server admins <span class="hint">who may run in-game admin commands</span></h2>\n        <div class="flex">\n          <input id="adminname" class="grow" placeholder="player name or #id">\n          <button onclick="act(this,\'admin_add\', document.getElementById(\'adminname\').value)">Add admin</button>\n          <button class="danger" onclick="act(this,\'admin_remove\', document.getElementById(\'adminname\').value)">Remove</button>\n        </div>\n        <p class="muted" style="margin:12px 0 0">\n          This is the game server\'s own admin list (<span class="mono">admins.txt</span>),\n          separate from this panel\'s login.</p>\n      </div>\n    </section>\n  </main>\n</div>\n\n<script>\n/* ------------------------------------------------------------ helpers --- */\nfunction esc(s){return String(s === undefined || s === null ? \'\' : s)\n  .replace(/[&<>"]/g,c=>({\'&\':\'&amp;\',\'<\':\'&lt;\',\'>\':\'&gt;\',\'"\':\'&quot;\'}[c]))}\nfunction fmtUp(s){\n  if(s===null||s===undefined) return \'-\';\n  const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);\n  if(d) return d+\'d \'+h+\'h\'; if(h) return h+\'h \'+m+\'m\';\n  return m+\'m \'+(s%60)+\'s\';\n}\nfunction bytes(n){\n  if(n===null||n===undefined) return \'-\';\n  const u=[\'B\',\'KB\',\'MB\',\'GB\',\'TB\']; let i=0, v=Number(n);\n  while(v>=1024 && i<u.length-1){ v/=1024; i++; }\n  return (i===0 ? v : v.toFixed(1))+\' \'+u[i];\n}\nfunction initials(name){\n  const bits = String(name||\'S\').trim().split(/\\s+/).slice(0,2);\n  return bits.map(b=>b[0]||\'\').join(\'\').toUpperCase() || \'S\';\n}\n/* --------------------------------------------------------------- tabs --- */\nfunction showTab(name){\n  const tabs = document.querySelectorAll(\'#tabs button\');\n  for(const b of tabs) b.classList.toggle(\'on\', b.dataset.pane === name);\n  const panes = document.querySelectorAll(\'.pane\');\n  for(const p of panes) p.classList.toggle(\'on\', p.dataset.pane === name);\n  try{ localStorage.setItem(\'sixmTab\', name); }catch(e){}\n}\nfunction initTabs(){\n  const tabs = document.querySelectorAll(\'#tabs button\');\n  for(const b of tabs) b.onclick = () => showTab(b.dataset.pane);\n  let want = \'\';\n  try{ want = localStorage.getItem(\'sixmTab\') || \'\'; }catch(e){}\n  if(location.hash) want = location.hash.slice(1);\n  if(want && document.querySelector(\'.pane[data-pane="\'+want+\'"]\')) showTab(want);\n}\n\n/* -------------------------------------------------------------- toast --- */\nfunction toast(ok, title, text){\n  const t = document.getElementById(\'toast\');\n  t.className = \'toast \' + (ok ? \'ok\' : \'bad\');\n  t.style.display = \'block\';\n  document.getElementById(\'toastTitle\').textContent =\n    (ok ? \'OK \\u2014 \' : \'Failed \\u2014 \') + title;\n  document.getElementById(\'toastText\').textContent = text || \'\';\n}\nfunction setErr(ok, error){\n  if(ok) return;\n  toast(false, \'request\', error || \'failed\');\n}\n\n/* ------------------------------------------------------------ actions --- */\nasync function postAction(action, args){\n  const res = await fetch(\'/api/admin/action\', {\n    method:\'POST\', headers:{\'Content-Type\':\'application/json\'},\n    body: JSON.stringify({action, args})\n  });\n  return await res.json();\n}\nasync function act(el, action, ...args){\n  const r = document.getElementById(\'reply\');\n  const label = el ? el.textContent : \'\';\n  if(el){ el.disabled = true; el.textContent = \'working...\'; }\n  r.textContent = \'...\';\n  toast(true, action, \'sent to the server console...\');\n  try{\n    const j = await postAction(action, args);\n    r.textContent = (j.ok ? \'\' : \'ERROR: \') + (j.reply || j.error || \'\');\n    setErr(j.ok, j.error);\n    toast(j.ok, action, j.ok ? (j.reply || \'done\') : (j.error || \'failed\'));\n    if(action === \'who\' && j.ok) whoTouched = false;\n  }catch(e){\n    r.textContent = \'request failed: \' + e;\n    toast(false, action, \'request failed: \' + e);\n  }\n  if(el){ el.disabled = false; el.textContent = label; }\n  tick();\n}\n\n/* --------------------------------------------------- server details ---- */\nconst CFG = {name:\'cfgName\', description:\'cfgDesc\', tags:\'cfgTags\',\n             max_players:\'cfgMax\', welcome:\'cfgWelcome\'};\nconst dirty = {};\nlet whoTouched = false;\nfunction markDirty(field){\n  dirty[field] = true;\n  document.getElementById(\'dirtyNote\').style.display = \'inline\';\n}\nfunction clearDirty(){\n  for(const k in dirty) delete dirty[k];\n  document.getElementById(\'dirtyNote\').style.display = \'none\';\n}\nfunction syncFields(cfg){\n  if(!cfg) return;\n  for(const [k, id] of Object.entries(CFG)){\n    if(dirty[k]) continue;\n    const el = document.getElementById(id);\n    if(!el) continue;\n    const v = (cfg[k] === undefined || cfg[k] === null) ? \'\' : String(cfg[k]);\n    if(el.value !== v) el.value = v;\n  }\n}\nfunction reloadFields(){\n  clearDirty();\n  tick();\n  toast(true, \'fields\', \'reloaded from the server, unsaved edits discarded\');\n}\nasync function saveDetails(el){\n  const values = {};\n  for(const k of Object.keys(CFG)){\n    const box = document.getElementById(CFG[k]);\n    values[k] = box ? box.value : \'\';\n  }\n  const label = el ? el.textContent : \'\';\n  if(el){ el.disabled = true; el.textContent = \'saving...\'; }\n  toast(true, \'saving server details\',\n        \'writing server.toml, then the server restarts (about 35 s)\');\n  try{\n    const j = await postAction(\'save_details\', [values]);\n    if(!j.ok){\n      setErr(false, j.error);\n      toast(false, \'saving server details\', j.error || \'failed\');\n      return;\n    }\n    const seq = j.config_seq;\n    let done = false;\n    for(let i = 0; i < 90 && !done; i++){\n      await new Promise(t => setTimeout(t, 2000));\n      const s = await (await fetch(\'/api/admin/config\',{cache:\'no-store\'})).json();\n      if(s.running) continue;\n      if(s.seq !== seq || !s.finished_at) continue;\n      done = true;\n      setErr(s.ok, s.error);\n      toast(s.ok, \'saving server details\', s.ok ? s.message : (s.error || \'failed\'));\n      document.getElementById(\'reply\').textContent =\n        (s.ok ? \'\' : \'ERROR: \') + (s.message || s.error || \'\');\n      if(s.ok) clearDirty();\n    }\n    if(!done) toast(false, \'saving server details\', \'no answer after 3 minutes - check the server\');\n  }catch(e){\n    toast(false, \'saving server details\', \'request failed: \' + e);\n  }\n  if(el){ el.disabled = false; el.textContent = label; }\n  tick();\n}\n\n/* ------------------------------------------------- traffic & people ---- */\nconst WORLD = {traffic:\'trafficR\', people:\'peopleR\'};\nconst wdirty = {};\nfunction showPct(k){\n  const el = document.getElementById(WORLD[k]);\n  const lb = document.getElementById(k + \'V\');\n  if(lb && el) lb.textContent = el.value + \'%\';\n}\nfunction markWDirty(k){ wdirty[k] = true; showPct(k); }\nfunction syncWorld(w){\n  if(!w || w.traffic === undefined) return;\n  for(const k of Object.keys(WORLD)){\n    const el = document.getElementById(WORLD[k]);\n    if(el && !wdirty[k]){\n      const v = String(Math.round((w[k] || 0) * 100));\n      if(el.value !== v) el.value = v;\n    }\n    showPct(k);\n  }\n  const note = document.getElementById(\'worldNote\');\n  if(note) note.textContent = \'the server reports: traffic \' +\n    Math.round(w.traffic * 100) + \'%, pedestrians \' + Math.round(w.people * 100) +\n    \'%, ambient \' + (w.ambient ? \'on\' : \'off\');\n}\nasync function applyWorld(el){\n  const label = el ? el.textContent : \'\';\n  if(el){ el.disabled = true; el.textContent = \'applying...\'; }\n  toast(true, \'traffic & pedestrians\', \'sending to the server console...\');\n  let ok = true, err = \'\', last = \'\';\n  const notes = [];\n  try{\n    for(const k of Object.keys(WORLD)){\n      const box = document.getElementById(WORLD[k]);\n      const j = await postAction(k, [box ? box.value + \'%\' : \'\']);\n      if(!j.ok){ ok = false; err = j.error || \'failed\'; break; }\n      const parts = (j.reply || \'\').split(\'\\n\');\n      last = parts[0] || last;\n      for(const p of parts.slice(1)){\n        if(p && notes.indexOf(p) < 0) notes.push(p);\n      }\n    }\n    if(ok && notes.length) last = last + \'\\n\' + notes.join(\'; \');\n    if(ok) for(const k in wdirty) delete wdirty[k];\n    setErr(ok, err);\n    toast(ok, \'traffic & pedestrians\', ok ? last : err);\n    document.getElementById(\'reply\').textContent = (ok ? \'\' : \'ERROR: \') + (ok ? last : err);\n  }catch(e){\n    ok = false;\n    toast(false, \'traffic & pedestrians\', \'request failed: \' + e);\n  }\n  if(el){ el.disabled = false; el.textContent = label; }\n  tick();\n}\n\n/* ------------------------------------------------------------ branding -- */\nlet brandState = {brand:\'\', tagline:\'\', links:[], has_logo:false, logo_url:\'\'};\nfunction whoSelect(mode){\n  const sel = document.getElementById(\'whosel\');\n  if(!sel || !mode || whoTouched) return;\n  const want = (mode === \'private\') ? \'friends\' : mode;\n  if(![...sel.options].some(o => o.value === want)){\n    const o = document.createElement(\'option\');\n    o.value = want; o.textContent = want;\n    sel.appendChild(o);\n  }\n  if(sel.value !== want) sel.value = want;\n}\nfunction renderLinksEditor(links){\n  const box = document.getElementById(\'linksBox\');\n  if(!box) return;\n  box.innerHTML = \'\';\n  for(const l of (links && links.length ? links : [{label:\'\', url:\'\'}])){\n    addLinkRow(l.label || \'\', l.url || \'\');\n  }\n}\nfunction addLinkRow(label, url){\n  const box = document.getElementById(\'linksBox\');\n  const row = document.createElement(\'div\');\n  row.className = \'linkrow\';\n  row.innerHTML = \'<input placeholder="Label (Discord)" value="\'+esc(label)+\'">\' +\n                  \'<input placeholder="https://..." value="\'+esc(url)+\'">\' +\n                  \'<button class="ghost">Remove</button>\';\n  row.querySelector(\'button\').onclick = () => row.remove();\n  box.appendChild(row);\n  return row;\n}\nfunction addLinkRowClick(){\n  // a trailing row that is already empty is the one to type in - do not stack\n  // up blank rows every time the button is pressed\n  const rows = document.querySelectorAll(\'#linksBox .linkrow\');\n  if(rows.length){\n    const last = rows[rows.length - 1];\n    const ins = last.querySelectorAll(\'input\');\n    if(ins.length === 2 && !ins[0].value.trim() && !ins[1].value.trim()){\n      ins[0].focus();\n      return;\n    }\n  }\n  addLinkRow(\'\', \'\');\n}\nfunction collectLinks(){\n  const out = [];\n  const rows = document.querySelectorAll(\'#linksBox .linkrow\');\n  for(const row of rows){\n    const inputs = row.querySelectorAll(\'input\');\n    const label = (inputs[0] && inputs[0].value || \'\').trim();\n    const url = (inputs[1] && inputs[1].value || \'\').trim();\n    if(!label && !url) continue;\n    out.push({label, url});\n  }\n  return out;\n}\nfunction applyBranding(b){\n  if(!b) return;\n  brandState = Object.assign(brandState, b);\n  const badge = document.getElementById(\'logoBadge\');\n  const img = document.getElementById(\'logoPreview\');\n  const sideBox = document.getElementById(\'sideLogoBox\');\n  if(b.logo_url){\n    if(img){ img.src = b.logo_url; img.style.display = \'block\'; }\n    if(badge) badge.style.display = \'none\';\n    if(sideBox) sideBox.innerHTML =\n      \'<img class="logo" src="\' + esc(b.logo_url) + \'" alt="">\';\n  } else {\n    if(img) img.style.display = \'none\';\n    if(badge) badge.style.display = \'flex\';\n    if(sideBox) sideBox.innerHTML =\n      \'<span class="logo badge">\' + esc(initials(b.brand || \'SixM\')) + \'</span>\';\n  }\n  const bn = document.getElementById(\'brandInput\');\n  const tl = document.getElementById(\'taglineInput\');\n  if(bn && !bn.dataset.touched) bn.value = b.brand || \'\';\n  if(tl && !tl.dataset.touched) tl.value = b.tagline || \'\';\n  const sb = document.getElementById(\'sideBrand\');\n  if(sb) sb.textContent = b.brand || \'SixM\';\n}\nasync function refreshBranding(force){\n  try{\n    const b = await (await fetch(\'/api/admin/branding\',{cache:\'no-store\'})).json();\n    applyBranding(b);\n    if(force) renderLinksEditor(b.links);\n  }catch(e){}\n}\nasync function saveBranding(el){\n  const label = el ? el.textContent : \'\';\n  if(el){ el.disabled = true; el.textContent = \'saving...\'; }\n  try{\n    const res = await fetch(\'/api/admin/branding\', {\n      method:\'POST\', headers:{\'Content-Type\':\'application/json\'},\n      body: JSON.stringify({\n        brand: document.getElementById(\'brandInput\').value,\n        tagline: document.getElementById(\'taglineInput\').value,\n        links: collectLinks()\n      })\n    });\n    const j = await res.json();\n    if(j.ok){\n      toast(true, \'branding\', \'saved - the public page picks it up\');\n      applyBranding(j.branding);\n      renderLinksEditor(j.branding.links);\n    } else {\n      toast(false, \'branding\', j.error || \'failed\');\n    }\n  }catch(e){\n    toast(false, \'branding\', \'request failed: \' + e);\n  }\n  if(el){ el.disabled = false; el.textContent = label; }\n}\nfunction readFileDataURL(file, cb){\n  const fr = new FileReader();\n  fr.onload = () => cb(fr.result);\n  fr.onerror = () => cb(null);\n  fr.readAsDataURL(file);\n}\nasync function saveLogo(el){\n  const input = document.getElementById(\'logoFile\');\n  const file = input && input.files && input.files[0];\n  if(!file){ toast(false, \'logo\', \'choose an image file first\'); return; }\n  if(file.size > 512 * 1024){\n    toast(false, \'logo\', \'that file is \' + Math.round(file.size/1024) +\n                  \' kB; the limit is 512 kB\'); return;\n  }\n  const label = el ? el.textContent : \'\';\n  if(el){ el.disabled = true; el.textContent = \'uploading...\'; }\n  readFileDataURL(file, async (dataUrl) => {\n    if(!dataUrl){ toast(false, \'logo\', \'could not read that file\'); return; }\n    try{\n      const res = await fetch(\'/api/admin/branding\', {\n        method:\'POST\', headers:{\'Content-Type\':\'application/json\'},\n        body: JSON.stringify({logo: dataUrl})\n      });\n      const j = await res.json();\n      if(j.ok){\n        toast(true, \'logo\', \'uploaded\');\n        applyBranding(j.branding);\n        input.value = \'\';\n      } else {\n        toast(false, \'logo\', j.error || \'failed\');\n      }\n    }catch(e){\n      toast(false, \'logo\', \'request failed: \' + e);\n    }\n    if(el){ el.disabled = false; el.textContent = label; }\n  });\n}\nasync function removeLogo(el){\n  const label = el ? el.textContent : \'\';\n  if(el){ el.disabled = true; el.textContent = \'removing...\'; }\n  try{\n    const res = await fetch(\'/api/admin/branding\', {\n      method:\'POST\', headers:{\'Content-Type\':\'application/json\'},\n      body: JSON.stringify({logo: \'\'})\n    });\n    const j = await res.json();\n    toast(j.ok, \'logo\', j.ok ? \'removed\' : (j.error || \'failed\'));\n    if(j.ok) applyBranding(j.branding);\n  }catch(e){\n    toast(false, \'logo\', \'request failed: \' + e);\n  }\n  if(el){ el.disabled = false; el.textContent = label; }\n}\n\n/* ------------------------------------------------------------- metrics -- */\nfunction bar(id, pct){\n  const box = document.getElementById(id);\n  if(!box) return;\n  const fill = box.querySelector(\'i\');\n  if(fill) fill.style.width = Math.max(0, Math.min(100, Number(pct) || 0)) + \'%\';\n  box.classList.toggle(\'warn\', pct >= 75 && pct < 90);\n  box.classList.toggle(\'bad\', pct >= 90);\n}\nfunction renderHost(h){\n  if(!h) return;\n  const cpu = document.getElementById(\'hostCpu\');\n  if(cpu) cpu.textContent = (h.cpu_pct === null || h.cpu_pct === undefined)\n    ? \'-\' : h.cpu_pct.toFixed(1) + \'%\';\n  bar(\'hostCpuBar\', h.cpu_pct || 0);\n  const load = document.getElementById(\'hostLoad\');\n  if(load) load.textContent = \'load \' + (h.load1 === null ? \'-\' : h.load1);\n  const mem = document.getElementById(\'hostMem\');\n  if(mem) mem.textContent = (h.mem_pct === null) ? \'-\' : h.mem_pct.toFixed(0) + \'%\';\n  bar(\'hostMemBar\', h.mem_pct || 0);\n  const memSub = document.getElementById(\'hostMemSub\');\n  if(memSub) memSub.textContent = h.mem_total\n    ? bytes(h.mem_used) + \' of \' + bytes(h.mem_total) : \'-\';\n  const disk = document.getElementById(\'hostDisk\');\n  if(disk) disk.textContent = (h.disk_pct === null) ? \'-\' : h.disk_pct.toFixed(0) + \'%\';\n  bar(\'hostDiskBar\', h.disk_pct || 0);\n  const diskSub = document.getElementById(\'hostDiskSub\');\n  if(diskSub) diskSub.textContent = h.disk_total\n    ? bytes(h.disk_used) + \' of \' + bytes(h.disk_total) : \'-\';\n  const ctc = document.getElementById(\'ctCpu\');\n  if(ctc) ctc.textContent = (h.container_cpu_pct === null ||\n    h.container_cpu_pct === undefined) ? \'-\' : h.container_cpu_pct.toFixed(1) + \'% CPU\';\n  bar(\'ctMemBar\', h.container_mem_pct || 0);\n  const ctm = document.getElementById(\'ctMem\');\n  if(ctm) ctm.textContent = h.container_mem\n    ? h.container_mem + (h.container_mem_pct !== null\n        ? \' (\' + h.container_mem_pct.toFixed(0) + \'%)\' : \'\') : \'-\';\n  const up = document.getElementById(\'hostUp\');\n  if(up) up.textContent = fmtUp(h.host_uptime);\n}\n\n/* ------------------------------------------------------------- updates -- */\nlet updLogParts = [];\nfunction updRender(s){\n  document.getElementById(\'updInstalled\').textContent =\n    (s.installed_commit || \'-\') + \'  build \' + (s.installed_build === null ? \'?\' : s.installed_build);\n  document.getElementById(\'updLatest\').textContent =\n    (s.latest_commit || \'-\') + \'  build \' + (s.latest_build === null ? \'?\' : s.latest_build);\n  const st = document.getElementById(\'updState\');\n  const btn = document.getElementById(\'updBtn\');\n  btn.disabled = true;\n  if (s.running)          { st.textContent = \'updating...\'; }\n  else if (s.checking)    { st.textContent = \'checking...\'; }\n  else if (s.error)       { st.textContent = s.error; }\n  else if (s.available)   { st.textContent = \'Update available\'; btn.disabled = false; }\n  else                    { st.textContent = \'Up to date\'; }\n}\nasync function checkUpdate(refresh){\n  try{\n    const r = await fetch(\'/api/admin/update\' + (refresh ? \'?refresh=1\' : \'\'),\n                          {cache:\'no-store\'});\n    const s = await r.json();\n    updRender(s);\n    if (s.checking) setTimeout(() => checkUpdate(false), 1200);\n    if (s.running)  setTimeout(pollUpdLog, 800);\n  }catch(e){ document.getElementById(\'updState\').textContent = \'check failed\'; }\n}\nfunction updShowLog(){\n  const el = document.getElementById(\'updLog\');\n  el.style.display = \'block\';\n  el.textContent = updLogParts.join(\'\\n\');\n  el.scrollTop = el.scrollHeight;\n}\nasync function pollUpdLog(){\n  try{\n    const r = await fetch(\'/api/admin/update/log?since=\' + updLogParts.length,\n                          {cache:\'no-store\'});\n    const j = await r.json();\n    if (j.lines && j.lines.length){ updLogParts = updLogParts.concat(j.lines); updShowLog(); }\n    if (j.running) setTimeout(pollUpdLog, 800);\n    else { checkUpdate(false); }\n  }catch(e){ setTimeout(pollUpdLog, 1500); }\n}\nasync function startUpdate(){\n  if(!confirm(\'Update the SixM server now? It rebuilds and restarts; \' +\n              \'players are dropped briefly.\')) return;\n  updLogParts = []; updShowLog();\n  document.getElementById(\'updState\').textContent = \'updating...\';\n  document.getElementById(\'updBtn\').disabled = true;\n  try{\n    const r = await fetch(\'/api/admin/update\', {method:\'POST\',\n                          headers:{\'Content-Type\':\'application/json\'}, body:\'{}\'});\n    const j = await r.json();\n    if (!j.ok){\n      updLogParts.push(\'Update could not start: \' + (j.error || \'unknown\'));\n      updShowLog(); checkUpdate(false); return;\n    }\n    setTimeout(pollUpdLog, 600);\n  }catch(e){\n    updLogParts.push(\'Request failed: \' + e); updShowLog();\n  }\n}\n\n/* ---------------------------------------------------------------- tick -- */\nasync function tick(){\n  try{\n    const s = await (await fetch(\'/api/status\',{cache:\'no-store\'})).json();\n    const nm = document.getElementById(\'name\');\n    if(nm) nm.textContent = s.name;\n    const n2 = document.getElementById(\'name2\');\n    if(n2) n2.textContent = s.name;\n    document.title = \'Admin - \' + s.name;\n\n    const pill = document.getElementById(\'statePill\');\n    pill.className = \'pill \' + (s.online ? \'on\' : \'off\');\n    document.getElementById(\'stateText\').textContent = s.online ? \'Online\' : \'Offline\';\n\n    document.getElementById(\'state2\').textContent = s.online ? \'Online\' : \'Offline\';\n    document.getElementById(\'uptime\').textContent = fmtUp(s.uptime_seconds);\n    document.getElementById(\'who\').textContent = s.who || \'-\';\n    document.getElementById(\'invite\').textContent = s.invite || \'-\';\n    document.getElementById(\'seen\').textContent =\n      s.console_seen_ago===null ? \'-\' : s.console_seen_ago+\'s ago\';\n\n    if(s.branding) applyBranding(s.branding);\n    whoSelect(s.who);\n    syncWorld(s.world);\n    syncFields(s.config);\n\n    const ul = document.getElementById(\'players\');\n    const hint = document.getElementById(\'pcountHint\');\n    if(hint) hint.textContent = s.player_count + \' online\';\n    if(!s.players.length){\n      ul.innerHTML = \'<li class="empty">Nobody connected.</li>\';\n    } else {\n      ul.innerHTML = s.players.map(p =>\n        \'<li><span class="avatar">\'+esc(initials(p.name))+\'</span>\'+\n        \'<span class="pname">\'+esc(p.name)+\'</span>\'+\n        \'<span class="pmeta">#\'+p.id+\' &middot; \'+esc(p.key)+\'</span></li>\').join(\'\');\n    }\n  }catch(e){}\n  try{\n    const h = await (await fetch(\'/api/admin/host\',{cache:\'no-store\'})).json();\n    renderHost(h);\n  }catch(e){}\n}\n\ninitTabs();\ntick(); setInterval(tick, 4000); checkUpdate(true); refreshBranding(true);\n</script>\n</body></html>\n'
+
+def render_page(template):
+    """Fill a page template in. Both pages get the same branding, so the public
+    page and the panel can never disagree about the logo or the links."""
+    name, desc = read_toml_name()
+    settings = load_settings()
+    brand = branding_payload()
+    label = settings["brand"] or name or "SixM"
+    initials = "".join(w[0] for w in label.split()[:2]).upper() or "S"
+    if brand["logo_url"]:
+        logo = ('<img class="logo" src="%s" alt="" id="sideLogo">'
+                % html.escape(brand["logo_url"]))
+    else:
+        logo = ('<span class="logo badge" id="sideLogo">%s</span>'
+                % html.escape(initials))
+    links = "".join(
+        '<a href="%s" target="_blank" rel="noopener noreferrer">%s</a>'
+        % (html.escape(l["url"]), html.escape(l["label"]))
+        for l in settings["links"])
+    title = ("%s - %s" % (settings["brand"], name)
+             if settings["brand"] else (name or "SixM server"))
+    page = template
+    page = page.replace("__CSS__", COMMON_CSS)
+    page = page.replace("__TITLE__", html.escape(title))
+    page = page.replace("__NAME__", html.escape(name or "SixM server"))
+    page = page.replace("__DESC__", html.escape(desc or ""))
+    page = page.replace("__BRAND__", html.escape(settings["brand"] or name or "SixM"))
+    page = page.replace("__TAGLINE__", html.escape(settings["tagline"] or ""))
+    page = page.replace("__LOGO__", logo)
+    page = page.replace("__LINKS__", links)
+    page = page.replace("__USER__", html.escape(load_credentials()[0] or ""))
+    return page
+
+
+# ----------------------------------------------------------------- actions ---
+
+SAFE = re.compile(r"[\r\n]")
+
+
+def run_action(body):
+    """Translate a dashboard action into a console command and run it."""
+    action = (body.get("action") or "").strip()
+    args = body.get("args") or []
+    if isinstance(args, str):
+        args = [args]
+
+    def joined(sep=" "):
+        return sep.join(str(a).strip() for a in args if str(a).strip())
+
+    if action == "restart":
+        cmd = "restart"
+    elif action == "restart_now":
+        cmd = "restart now"
+    elif action == "restart_cancel":
+        cmd = "restart cancel"
+    elif action == "who":
+        mode = joined()
+        if mode not in ("home", "friends", "private", "everyone"):
+            return False, "", "who must be home, friends or everyone"
+        reply = console_ask("who " + mode, want="who can join", timeout=12)
+        if reply is None:
+            return False, "", "no reply from the server console"
+        # the poller re-reads `who` only every 30 s, so take the new mode from
+        # the reply and the panel shows it at once
+        STATE["who"] = parse_who(reply) or mode
+        return True, reply, ""
+    elif action == "announce":
+        msg = joined()
+        if not msg:
+            return False, "", "announce needs a message"
+        cmd = "announce " + msg
+    elif action in ("kick", "ban"):
+        parts = joined().split(" ", 1)
+        if not parts or not parts[0]:
+            return False, "", "%s needs a player #id" % action
+        cmd = "%s %s" % (action, joined())
+    elif action == "time":
+        v = joined()
+        if not re.match(r"^\d{1,2}:\d{2}$", v):
+            return False, "", "time must be HH:MM"
+        cmd = "time " + v
+    elif action == "weather":
+        cmd = ("weather " + joined()).strip()
+    elif action == "ambient":
+        v = joined()
+        if v not in ("on", "off"):
+            return False, "", "ambient must be on or off"
+        cmd = "ambient " + v
+    elif action in WORLD_FIELDS:
+        return apply_world_setting(action, joined())
+    elif action in ("set_" + f for f in CONFIG_FIELDS):
+        field = action[4:]
+        started, _seq, err, _errors = start_config_save({field: joined()})
+        if not started:
+            return False, "", err
+        return True, ("writing the setting; the server restarts to pick it up "
+                      "(about 35 s, players are warned in game)"), ""
+    elif action == "save_details":
+        # the panel's single Save button: every field at once, one restart
+        values = args[0] if args and isinstance(args[0], dict) else {}
+        started, _seq, err, _errors = start_config_save(values)
+        if not started:
+            return False, "", err
+        return True, ("writing the changed settings; the server restarts to "
+                      "pick them up (about 35 s, players are warned in game)"), ""
+    elif action in ("admin_add", "admin_remove"):
+        who = joined()
+        if not who:
+            return False, "", "needs a player name or #id"
+        cmd = "admin %s %s" % ("add" if action == "admin_add" else "remove", who)
+    else:
+        return False, "", "unknown action: %s" % action
+
+    if SAFE.search(cmd):
+        return False, "", "control characters are not allowed"
+    reply = console_ask(cmd, timeout=12)
+    if reply is None:
+        return False, "", "no reply from the server console"
+    return True, reply, ""
+
+
+# ------------------------------------------------------------------ updates ---
+
+RELEASE_INFO = ("https://github.com/traidy2222/sixm/releases/latest/download/update.json")
+
+UPDATE = {
+    "checking": False,
+    "checked_at": 0,
+    "installed_commit": "",
+    "latest_commit": "",
+    "installed_build": None,
+    "latest_build": None,
+    "available": False,
+    "error": "",
+    "running": False,
+    "started_at": 0,
+    "finished_at": 0,
+    "ok": None,
+    "log": [],
+}
+_update_lock = threading.Lock()
+_log_lock = threading.Lock()
+
+
+def _git(*args, timeout=90):
+    try:
+        out = subprocess.run(["git", "-C", SRC_DIR, *args],
+                             capture_output=True, text=True, timeout=timeout)
+        return out.stdout.strip(), out.returncode
+    except Exception as exc:
+        return str(exc), 1
+
+
+def _release_build():
+    """Build number in GitHub's latest release manifest (None if unreachable)."""
+    try:
+        import urllib.request
+        req = urllib.request.Request(RELEASE_INFO,
+                                     headers={"User-Agent": "sixm-dash"})
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return int(json.loads(resp.read().decode("utf-8", "replace"))["build"])
+    except Exception:
+        return None
+
+
+def update_status():
+    with _update_lock:
+        snap = {k: v for k, v in UPDATE.items() if k != "log"}
+        with _log_lock:
+            snap["log_count"] = len(UPDATE["log"])
+    return snap
+
+
+def update_log(since=0):
+    with _log_lock:
+        lines = UPDATE["log"][since:]
+        total = len(UPDATE["log"])
+    with _update_lock:
+        running = UPDATE["running"]
+        ok = UPDATE["ok"]
+        finished_at = UPDATE["finished_at"]
+    return {"lines": lines, "next": total, "running": running,
+            "ok": ok, "finished_at": finished_at}
+
+
+def start_check():
+    """Ask for a fresh comparison. Returns at once; the HTTP handler never waits."""
+    with _update_lock:
+        if UPDATE["checking"] or UPDATE["running"]:
+            return False
+        UPDATE["checking"] = True
+    threading.Thread(target=_do_check, daemon=True).start()
+    return True
+
+
+def _do_check():
+    try:
+        _git("fetch", "--quiet", "origin", "main")
+        installed, rc1 = _git("rev-parse", "--short", "HEAD")
+        latest, rc2 = _git("rev-parse", "--short", "origin/main")
+
+        with _update_lock:
+            UPDATE["installed_commit"] = installed if rc1 == 0 else ""
+            UPDATE["latest_commit"] = latest if rc2 == 0 else ""
+            UPDATE["installed_build"] = build_number()
+            UPDATE["latest_build"] = _release_build()
+            if rc2 != 0 or not latest:
+                UPDATE["error"] = "could not reach upstream (git fetch failed)"
+                UPDATE["available"] = False
+            else:
+                UPDATE["error"] = ""
+                UPDATE["available"] = bool(installed and latest and installed != latest)
+            UPDATE["checked_at"] = time.time()
+    except Exception as exc:
+        with _update_lock:
+            UPDATE["error"] = "check failed: %s" % exc
+    finally:
+        with _update_lock:
+            UPDATE["checking"] = False
+
+
+def start_update():
+    """Run update.sh in the background, recording its output."""
+    with _update_lock:
+        if UPDATE["running"]:
+            return False, "an update is already running"
+        if UPDATE["checking"]:
+            return False, "still checking - try again in a moment"
+        UPDATE["running"] = True
+        UPDATE["ok"] = None
+        UPDATE["started_at"] = time.time()
+        UPDATE["finished_at"] = 0
+    with _log_lock:
+        UPDATE["log"] = []
+    threading.Thread(target=_run_update, daemon=True).start()
+    return True, ""
+
+
+def _run_update():
+    def add(line):
+        with _log_lock:
+            UPDATE["log"].append(line.rstrip("\n"))
+
+    add("starting update (%s)" % time.strftime("%H:%M:%S"))
+    rc = 1
+    try:
+        proc = subprocess.Popen([UPDATE_SCRIPT], stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, bufsize=1)
+        for line in proc.stdout:
+            add(line)
+        rc = proc.wait()
+    except Exception as exc:
+        add("update could not run: %s" % exc)
+
+    add("finished, exit %d (%s)" % (rc, time.strftime("%H:%M:%S")))
+    with _update_lock:
+        UPDATE["ok"] = (rc == 0)
+        UPDATE["running"] = False
+        UPDATE["finished_at"] = time.time()
+    # Refresh the comparison so the panel shows the new versions.
+    start_check()
+
+
+# ------------------------------------------------------------------- HTTP ---
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "sixm-dash"
+
+    def log_message(self, fmt, *args):
+        pass
+
+    def _send(self, code, body, ctype="application/json", headers=None):
+        payload = body.encode("utf-8") if isinstance(body, str) else body
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-store")
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def _admin_gate(self, path):
+        """True to carry on. Otherwise the response has already been sent."""
+        if not needs_admin(path):
+            return True
+        verdict = check_basic_auth(self.headers.get("Authorization"))
+        if verdict is None:
+            self._send(503, json.dumps({
+                "error": "admin login is not configured on the server: "
+                         "SIXM_ADMIN_USER and SIXM_ADMIN_PASSWORD are unset"}))
+            return False
+        if not verdict:
+            self._send(401, json.dumps({"error": "authentication required"}),
+                       headers={"WWW-Authenticate":
+                                'Basic realm="SixM admin", charset="UTF-8"'})
+            return False
+        return True
+
+    def _remember_host(self):
+        """ThreadingHTTPServer is one thread per request, so a thread-local
+        holds this request's Host for status_payload()."""
+        host = (self.headers.get("Host") or "").strip()
+        if host:
+            # bare host[:port] only - it goes into a page and an API reply
+            host = re.sub(r"[^A-Za-z0-9.:\-]", "", host)[:255]
+            _request_host_ctx.host = host
+
+    def do_GET(self):
+        self._remember_host()
+        path = self.path.split("?")[0]
+        if not self._admin_gate(path):
+            return
+        if path == "/":
+            self._send(200, render_page(PUBLIC_HTML), "text/html; charset=utf-8")
+        elif path == "/admin":
+            self._send(200, render_page(ADMIN_HTML), "text/html; charset=utf-8")
+        elif path == "/admin/logout":
+            # basic auth has no logout: a browser drops the cached login only
+            # when a request is refused, so refuse this one on purpose
+            self._send(401, "signed out. <a href=\"/admin\">sign in again</a>",
+                       "text/html; charset=utf-8",
+                       headers={"WWW-Authenticate":
+                                'Basic realm="SixM admin", charset="UTF-8"'})
+        elif path == "/api/status":
+            self._send(200, json.dumps(status_payload()))
+        elif path == "/logo":
+            logo, ctype = logo_path()
+            if not logo:
+                self._send(404, json.dumps({"error": "no logo set"}))
+                return
+            try:
+                with open(logo, "rb") as fh:
+                    blob = fh.read()
+            except OSError:
+                self._send(404, json.dumps({"error": "no logo set"}))
+                return
+            self._send(200, blob, ctype, headers={
+                "Cache-Control": "public, max-age=60",
+                "X-Content-Type-Options": "nosniff"})
+        elif path == "/api/admin/branding":
+            self._send(200, json.dumps(branding_payload()))
+        elif path == "/api/admin/host":
+            self._send(200, json.dumps(host_payload()))
+        elif path == "/api/admin/config":
+            self._send(200, json.dumps(config_save_status()))
+        elif path == "/api/admin/update":
+            query = self.path.partition("?")[2]
+            if "refresh=1" in query:
+                start_check()
+            self._send(200, json.dumps(update_status()))
+        elif path == "/api/admin/update/log":
+            query = self.path.partition("?")[2]
+            m = re.search(r"since=(\d+)", query)
+            self._send(200, json.dumps(update_log(int(m.group(1)) if m else 0)))
+        elif path == "/health":
+            self._send(200, json.dumps({"ok": True}))
+        else:
+            self._send(404, json.dumps({"error": "not found"}))
+
+    def do_POST(self):
+        self._remember_host()
+        path = self.path.split("?")[0]
+        if not self._admin_gate(path):
+            return
+        if path == "/api/admin/update":
+            length = int(self.headers.get("Content-Length") or 0)
+            if length:
+                self.rfile.read(length)
+            ok, error = start_update()
+            self._send(200, json.dumps({"ok": ok, "error": error}))
+            return
+        length = int(self.headers.get("Content-Length") or 0)
+        if path == "/api/admin/branding":
+            # the logo arrives as a data URL, so allow a little more than the
+            # 512 kB image limit plus base64 overhead
+            if length > 2 * 1024 * 1024:
+                self._send(413, json.dumps({"ok": False,
+                                            "error": "upload too large"}))
+                return
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+            except Exception:
+                self._send(400, json.dumps({"ok": False, "error": "bad json"}))
+                return
+            error = ""
+            if "brand" in body or "tagline" in body or "links" in body:
+                ok, error = save_settings(brand=body.get("brand"),
+                                          tagline=body.get("tagline"),
+                                          links=body.get("links"))
+                if not ok:
+                    self._send(200, json.dumps({"ok": False, "error": error,
+                                                "branding": branding_payload()}))
+                    return
+            if "logo" in body:
+                ok, error = store_logo(body.get("logo") or "")
+                if not ok:
+                    self._send(200, json.dumps({"ok": False, "error": error,
+                                                "branding": branding_payload()}))
+                    return
+            self._send(200, json.dumps({"ok": True, "error": "",
+                                        "branding": branding_payload()}))
+            return
+        if path != "/api/admin/action":
+            self._send(404, json.dumps({"error": "not found"}))
+            return
+        try:
+            body = json.loads(self.rfile.read(length) or b"{}")
+        except Exception:
+            self._send(400, json.dumps({"error": "bad json"}))
+            return
+        ok, reply, error = run_action(body)
+        # config_seq: which background save this POST belongs to, so the panel
+        # knows which finished result to wait for
+        self._send(200, json.dumps({"ok": ok, "reply": reply, "error": error,
+                                    "config_seq": config_save_status()["seq"]}))
+
+
+def main():
+    load_credentials(force=True)
+    threading.Thread(target=poller, daemon=True).start()
+    threading.Thread(target=metrics_loop, daemon=True).start()
+    httpd = ThreadingHTTPServer(LISTEN, Handler)
+    print("sixm-dash on http://%s:%d" % LISTEN, flush=True)
+    print("  server.toml : %s" % SERVER_TOML, flush=True)
+    print("  console fifo: %s" % CONSOLE_IN, flush=True)
+    print("  data dir    : %s" % DATA_DIR, flush=True)
+    httpd.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

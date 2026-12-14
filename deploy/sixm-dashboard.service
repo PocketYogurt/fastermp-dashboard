@@ -1,0 +1,54 @@
+# systemd units for the SixM dashboard - two small services.
+#
+#   sudo cp deploy/sixm-dashboard.service deploy/sixm-console-supervisor.service \
+#            /etc/systemd/system/
+#   sudo $EDITOR /etc/systemd/system/sixm-*.service    # fix the paths below
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now sixm-console-supervisor sixm-dashboard
+#
+# Both need to run `docker`, and to read/write SIXM_APP_DIR (the console FIFO)
+# and the server's server.toml, so run them as a user in the docker group or as
+# root. Settings come from the .env in WorkingDirectory (the app reads it
+# itself), so there is no EnvironmentFile to keep in step.
+#
+# deploy/dash-start.sh starts the same two processes from cron if you would
+# rather not use systemd.
+
+# ---------------------------------------------------------------------------
+# /etc/systemd/system/sixm-console-supervisor.service
+# ---------------------------------------------------------------------------
+# [Unit]
+# Description=SixM console supervisor (one long-lived docker attach)
+# After=network-online.target docker.service
+# Requires=docker.service
+#
+# [Service]
+# WorkingDirectory=/opt/sixm-dashboard
+# ExecStart=/opt/sixm-dashboard/deploy/console-supervisor.sh
+# Restart=always
+# RestartSec=5
+# User=root
+#
+# [Install]
+# WantedBy=multi-user.target
+
+# ---------------------------------------------------------------------------
+# /etc/systemd/system/sixm-dashboard.service   (this file)
+# ---------------------------------------------------------------------------
+[Unit]
+Description=SixM dashboard (status page + admin panel)
+Documentation=https://github.com/USER/sixm-dashboard
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/sixm-dashboard
+ExecStart=/usr/bin/python3 /opt/sixm-dashboard/sixm_dash.py
+Restart=always
+RestartSec=5
+User=root
+
+[Install]
+WantedBy=multi-user.target
