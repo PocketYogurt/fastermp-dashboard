@@ -54,7 +54,8 @@ the server from a browser instead of a terminal.
 **The admin panel** (behind a login) — what you change:
 
 * **Overview** — CPU, memory, storage and load of the machine, the game
-  container's own CPU and memory, and restart controls
+  container's own CPU and memory, restart controls, and a log of the last
+  actions taken from the panel
 * **Who can join** — `home`, `friends` or `everyone`, applied live
 * **Server settings** — name, description, tags, max players, welcome message
 * **World** — traffic and pedestrian density, time, weather, ambient on/off
@@ -261,6 +262,7 @@ the next sign-in — existing sessions end with it.
 | `GET`/`POST /api/admin/update` | login | upstream version check, run the update |
 | `GET`/`POST /api/admin/autoupdate` | login | the update schedule |
 | `GET /api/admin/chat?since=` | login | the game's chat (`since` = last seq seen) |
+| `GET /api/admin/activity?limit=` | login | the last actions the panel ran |
 | `GET /api/admin/update/log` | login | log of the running update |
 
 ## Console commands it uses
@@ -276,6 +278,21 @@ admin add|remove <player>    announce <text>    kick|ban #id [reason]
 `traffic` and `people` are free-roam density caps (0 stops new spawns, 1 is
 normal); the panel sets them live *and* writes them to `server.toml` so they
 survive a restart. `ambient off` overrides both.
+
+## Last actions
+
+Every action the panel runs - restart, who-can-join, kick, announce, a settings
+save, an update - is recorded on the server with the time, the arguments,
+whether it worked and what the console answered. The Overview card shows the
+newest 15; click one open for the full reply.
+
+It lives in `data/activity.json` (last 40 entries), so it is still there after
+reloading the page or restarting the dashboard. Before, the card was only ever
+filled by the browser tab's own JavaScript, so any reload emptied it.
+
+A settings save is recorded when it *finishes* (it runs in the background), so
+the entry carries the final result rather than "writing…". A scheduled update is
+recorded as `automatic update`.
 
 ## Chat
 
