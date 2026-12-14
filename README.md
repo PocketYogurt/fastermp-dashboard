@@ -60,9 +60,10 @@ the server from a browser instead of a terminal.
 * **World** — traffic and pedestrian density, time, weather, ambient on/off
 * **Players** — kick, ban, announce
 * **Branding** — upload a logo, set the community name and tagline, add links
-* **Updates** — check upstream for a newer SixM build and run your update script;
-  a notice appears in the sidebar when one is available, and clicking it opens
-  the Updates tab
+* **Updates** — check upstream for a newer SixM build, run your update script,
+  and **schedule it** to happen on its own (a time, days, optional "only when
+  nobody is connected"); a notice appears in the sidebar when one is available,
+  and clicking it opens the Updates tab
 * **Admins** — the game server's own admin list
 
 Everything is live: the panel polls the server and the public page polls the
@@ -257,6 +258,7 @@ the next sign-in — existing sessions end with it.
 | `GET`/`POST /api/admin/branding` | login | logo, community name, links |
 | `GET /api/admin/host` | login | CPU, memory, storage, container usage |
 | `GET`/`POST /api/admin/update` | login | upstream version check, run the update |
+| `GET`/`POST /api/admin/autoupdate` | login | the update schedule |
 | `GET /api/admin/update/log` | login | log of the running update |
 
 ## Console commands it uses
@@ -272,6 +274,33 @@ admin add|remove <player>    announce <text>    kick|ban #id [reason]
 `traffic` and `people` are free-roam density caps (0 stops new spawns, 1 is
 normal); the panel sets them live *and* writes them to `server.toml` so they
 survive a restart. `ambient off` overrides both.
+
+## Automatic updates
+
+The **Updates** tab has a schedule: a time of day, which days, and whether to
+wait for an empty server.
+
+* The scheduler thread wakes every 20 s and looks at the clock in the server's
+  **local time**. When the slot is due it runs the same check as *Check for
+  updates* and, **only if upstream really has something new**, starts the same
+  `update.sh` the *Update* button starts. There is no second code path.
+* **One attempt per day.** Once it has run (or found nothing to do) that day is
+  marked, so a dashboard restart does not make it fire again. Enabling the
+  schedule after today's slot has passed waits for the next one instead of
+  updating the moment you tick the box.
+* **Only when empty** (on by default) postpones the run while players are
+  connected and retries every 20 s, so it happens when the last player leaves —
+  until midnight, when that day's slot is gone.
+* A failed check backs off for 30 minutes, a refused start for 10, rather than
+  hammering upstream.
+* The schedule lives in `data/autoupdate.json`; the last attempt and its result
+  are shown under the controls ("22:57 checked: already up to date",
+  "postponed: 2 players connected").
+* A scheduled run is logged in the same output box as a manual one.
+
+The server's own restart message tells players the game reconnects by itself, so
+a scheduled update at 04:00 is a normal SixM restart — players who are on are
+dropped briefly and rejoin.
 
 ## Troubleshooting
 
