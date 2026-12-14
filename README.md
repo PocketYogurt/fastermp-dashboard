@@ -59,6 +59,7 @@ the server from a browser instead of a terminal.
 * **Server settings** — name, description, tags, max players, welcome message
 * **World** — traffic and pedestrian density, time, weather, ambient on/off
 * **Players** — kick, ban, announce
+* **Chat** — the game's chat as it happens, read from the server console
 * **Branding** — upload a logo, set the community name and tagline, add links
 * **Updates** — check upstream for a newer SixM build, run your update script,
   and **schedule it** to happen on its own (a time, days, optional "only when
@@ -259,6 +260,7 @@ the next sign-in — existing sessions end with it.
 | `GET /api/admin/host` | login | CPU, memory, storage, container usage |
 | `GET`/`POST /api/admin/update` | login | upstream version check, run the update |
 | `GET`/`POST /api/admin/autoupdate` | login | the update schedule |
+| `GET /api/admin/chat?since=` | login | the game's chat (`since` = last seq seen) |
 | `GET /api/admin/update/log` | login | log of the running update |
 
 ## Console commands it uses
@@ -274,6 +276,32 @@ admin add|remove <player>    announce <text>    kick|ban #id [reason]
 `traffic` and `people` are free-roam density caps (0 stops new spawns, 1 is
 normal); the panel sets them live *and* writes them to `server.toml` so they
 survive a restart. `ambient off` overrides both.
+
+## Chat
+
+The Chat tab shows what players are saying. There is no chat API to ask, so the
+dashboard reads it the same way it does everything else - from the console log:
+the chat resource prints every line it carries, and a tail picks those lines out.
+
+```
+22:30:20 [chat] alinolein: gleich da                say (everyone)
+22:30:20 [chat] * alice waves                       /me
+22:30:20 [chat] alice (near, 2 heard): psst         /l, within 40 m
+22:30:20 [chat] server: restarting in 30 seconds    /say
+```
+
+* **Whispers (`/w`) never appear.** The game does not print them - upstream's
+  own comment: *"Whispers are not logged: they are between the two."* Nothing
+  the dashboard can do makes them visible, and that is the right default.
+* On start the tail scrolls back through the log until it has the last 500
+  messages, so the tab opens with the recent conversation; after that it reads
+  what is appended while it runs (one read a second).
+* Messages are kept **in memory only** - nothing is written to disk, and a
+  restart of the dashboard rebuilds the list from the log again.
+* The log line only carries a time of day, so the date shown is inferred: today
+  at that time, or yesterday if that would be in the future.
+* The list is read-only. Use *Announce* on the Players tab, or `/say` from the
+  server console, to speak.
 
 ## Automatic updates
 
