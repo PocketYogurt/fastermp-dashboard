@@ -68,6 +68,28 @@ the server from a browser instead of a terminal.
 Everything is live: the panel polls the server and the public page polls the
 panel, so both stay in step without a reload.
 
+### What the player list means across a restart
+
+The dashboard has no push channel from the server - it asks the console for
+`players` every few seconds (and `who`, `world`, `invite` every 30 s). Two
+things follow, and both are deliberate:
+
+* **A restart empties the list, it does not carry it over.** The names in a
+  reply belong to the container run that answered. As soon as the container
+  `StartedAt` changes, `players_now()` stops reporting that list, so a restart
+  shows 0 players while the server is down. The next poll - a second or two
+  after the console comes back - fills it in again.
+* **SixM's clients reconnect on their own.** So a restart usually looks like
+  2 players -> 0 for a couple of seconds -> the same 2 players back. That is the
+  game reconnecting, not a stale list: the server logs `#1 <name> in` again and
+  the client reports `ev=back how=link away_s=2`. A player who does not reconnect
+  simply never comes back in the list.
+
+Each console ask names the answer it wants (`want="players:"` etc.). The server
+streams `[stats] STATS` lines continuously while anyone is connected, and the
+console reader returns at the first timestamped line after a command - without
+`want` a poll could read a stats line as its answer and briefly report 0 players.
+
 ## Requirements
 
 * Python 3.8+ (standard library only — no pip install, no venv)

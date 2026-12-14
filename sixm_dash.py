@@ -403,6 +403,7 @@ STATE = {
     "invite": "",
     "world": {},
     "fingerprint": "",
+    "run": None,          # container StartedAt the player list was read in
     "seen": 0,
     "error": "",
 }
@@ -1121,24 +1122,43 @@ def cert_fingerprint():
         return ""
 
 
+def run_marker(info=None):
+    """The container run the dashboard is looking at, as a comparable string."""
+    started = (info or container_info())["started"]
+    return started.isoformat() if started else None
+
+
 def poller():
-    """Keep the cache fresh: two console commands every few seconds."""
+    """Keep the cache fresh: the console commands every few seconds.
+
+    Each ask names the reply it wants. The server prints "[stats] STATS" lines
+    continuously while anyone is connected, so without `want` the first
+    timestamped line after the command could be one of those, not the answer.
+    """
     last_who = 0.0
     while True:
         try:
-            reply = console_ask("players")
+            reply = console_ask("players", want="players:")
             STATE["players"] = parse_players(reply)
             STATE["seen"] = time.time()
             STATE["error"] = "" if reply else "no reply from the server console"
 
+            run = run_marker()
+            if run != STATE["run"]:
+                # a new container run: the who/world/invite below came from the
+                # old one, so re-read them now instead of in up to 30 s
+                STATE["run"] = run
+                last_who = 0.0
+
             now = time.time()
             if now - last_who > 30:
-                who = parse_who(console_ask("who"))
+                who = parse_who(console_ask("who", want="who can join"))
                 if who:
                     STATE["who"] = who
                 if not STATE["invite"]:
-                    STATE["invite"] = parse_invite(console_ask("invite"))
-                world = parse_world(console_ask("world"))
+                    STATE["invite"] = parse_invite(
+                        console_ask("invite", want="connect sixm-"))
+                world = parse_world(console_ask("world", want="ms a minute"))
                 if world:
                     STATE["world"] = world
                 STATE["fingerprint"] = cert_fingerprint()
@@ -1160,6 +1180,24 @@ def _request_host():
     return getattr(_request_host_ctx, "host", "") or ""
 
 
+def players_now(info):
+    """The player list, but only for the container run it was read in.
+
+    A restart replaces the container. Until the poller has asked the new server
+    (its first answer arrives a second or two after the console comes back) the
+    names in STATE belong to the run that just ended, and reporting them would
+    claim players are connected who are not - the exact thing that made two
+    players look still connected after an update.
+    """
+    players = STATE["players"]
+    if not players:
+        return []
+    run = run_marker(info)
+    if STATE["run"] and run and run != STATE["run"]:
+        return []
+    return players
+
+
 def status_payload():
     info = container_info()
     name, desc = read_toml_name()
@@ -1171,8 +1209,8 @@ def status_payload():
         "description": desc,
         "online": bool(info["running"]),
         "uptime_seconds": uptime,
-        "players": STATE["players"],
-        "player_count": len(STATE["players"]),
+        "players": players_now(info),
+        "player_count": len(players_now(info)),
         "who": STATE["who"],
         "invite": STATE["invite"],
         "world": STATE["world"],
