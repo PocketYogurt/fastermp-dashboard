@@ -56,7 +56,6 @@ the server from a browser instead of a terminal.
 
 * **Overview** — how many players are on (of the slot limit), CPU, memory,
   storage and load of the machine, the game container's own CPU and memory,
-  **history charts** (players, game CPU and memory over 1 h, 24 h, 7 d or 30 d),
   restart controls (restart, restart now, cancel, a delayed restart, start and
   stop the server), a **watchdog** that restarts a silent server, and a log of
   the last actions taken from the panel
@@ -321,7 +320,6 @@ The public page and the sign-in page are single-column at that width already.
 | `GET /api/admin/history?q=` | login | known players, playtime, notes |
 | `GET`/`POST /api/admin/users` | admin | accounts and roles |
 | `GET /api/admin/history/visits?key=` | login | one player's visits |
-| `GET /api/admin/metrics?window=` | login | minute samples for the charts |
 | `GET`/`POST /api/admin/watchdog` | login | the hang watchdog |
 | `GET`/`POST /api/admin/backups` | admin | snapshots: create, verify, restore, delete, schedule |
 | `GET`/`POST /api/admin/appearance` | login / admin | accent colour, text size, typeface |
@@ -486,16 +484,6 @@ Below the live list: every player the panel has seen.
 Kept in `data/players.db` (sqlite, standard library) - the dashboard's own file,
 separate from anything SixM writes. The poller records it: a player who appears
 opens a visit, one who goes closes theirs. Deleting the file resets the history.
-
-## History charts
-
-The Overview keeps one sample a minute in `data/metrics.db`: players online, the
-game container's CPU and memory, and the host CPU. Four buttons switch the range
-(1 h, 24 h, 7 d, 30 d). Each series is drawn as an inline SVG line - no chart
-library - with the current value and the peak for the range.
-
-Samples are thinned to at most 120 points (players take the peak of each bucket,
-CPU and memory the average) and are pruned after 30 days.
 
 ## Watchdog
 
