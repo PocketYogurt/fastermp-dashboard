@@ -60,6 +60,8 @@ the server from a browser instead of a terminal.
 * **Who can join** — `home`, `friends` or `everyone`, applied live
 * **Server settings** — name, description, tags, max players, welcome message
 * **World** — traffic and pedestrian density, time, weather, ambient on/off
+* **Mods/Resources** — every resource in the server's folder, its live status and
+  an on/off switch
 * **Players** — who is on and for how long, kick, ban, announce
 * **Chat** — the game's chat as it happens, read from the server console
 * **Branding** — upload a logo, set the community name and tagline, add links
@@ -219,6 +221,7 @@ or as environment variables, which win over the file.
 | `SIXM_CERT_FILE` | `sixm-server.cert` beside `server.toml` | certificate to fingerprint |
 | `SIXM_BUILD_FILE` | `$SIXM_SRC_DIR/crates/larp-net/src/lib.rs` | where the build number lives |
 | `SIXM_UPDATE_SCRIPT` | `$SIXM_APP_DIR/update.sh` | what the Updates button runs |
+| `SIXM_RESOURCES_DIR` | `resources` beside `server.toml` | the folder the Mods/Resources tab lists |
 | `SIXM_DATA_DIR` | `data` beside the script | this panel's own settings and logo |
 | `SIXM_LISTEN_HOST` | `0.0.0.0` | address to listen on |
 | `SIXM_LISTEN_PORT` | `8095` | port to listen on |
@@ -264,6 +267,7 @@ the next sign-in — existing sessions end with it.
 | `GET`/`POST /api/admin/autoupdate` | login | the update schedule |
 | `GET /api/admin/chat?since=` | login | the game's chat (`since` = last seq seen) |
 | `GET /api/admin/activity?limit=` | login | the last actions the panel ran |
+| `GET`/`POST /api/admin/resources` | login | list resources, turn one on or off |
 | `GET /api/admin/update/log` | login | log of the running update |
 
 ## Console commands it uses
@@ -317,6 +321,33 @@ been on for more than a day reads as connected since the last start.
 
 `GET /api/status` carries `since` (epoch) and `connected_s` (seconds) on each
 player entry, or `null` when the log has no join line for them.
+
+## Mods/Resources
+
+The Mods/Resources tab lists everything in the server's `resources` folder and
+gives each one a switch.
+
+| | |
+|---|---|
+| **Status** | `running` / `stopped`, from the console's `resources` command (asked every 30 s and straight after a change) |
+| **Switch** | writes `autostart` in that resource's `resource.toml` **and** sends `start <name>` / `stop <name>` to the console, so the change is immediate and survives a restart |
+| **Row** | name, version, description, memory and generation while running |
+
+`autostart = true` (the default when the line is absent) is what makes SixM load
+a resource at boot; `autostart = false` keeps it off. The dashboard edits only
+that one line — the rest of `resource.toml`, comments included, is left alone.
+
+* Turn a resource **off** and it is stopped now *and* left out of the next boot.
+* Turn it **on** and it starts now *and* loads at boot from then on.
+* With the server down the tab still lists what is on disk and says so — live
+  status and the immediate start/stop are unavailable, but the switch still
+  edits `autostart`.
+* A FiveM-style resource (`fxmanifest.lua`, no `resource.toml`) is listed but has
+  no switch — SixM's `autostart` does not exist for it.
+Stopping a resource that other things depend on is up to you: stopping `chat`
+takes the chat box away, stopping `voice` the proximity voice. The list is a
+plain view of the folder — a resource added there appears after the next refresh
+(or a `refresh` on the console).
 
 ## Chat
 
