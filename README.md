@@ -327,6 +327,7 @@ The public page and the sign-in page are single-column at that width already.
 | `POST /api/admin/history` | login | save a player note |
 | `GET /api/admin/activity?limit=` | login | the last actions the panel ran |
 | `GET`/`POST /api/admin/resources` | login | list resources, turn one on or off |
+| `POST /api/admin/resources/upload?name=&replace=` | admin | a resource .zip as the request body (see *Uploading a resource*) |
 | `GET /api/admin/update/log` | login | log of the running update |
 
 ## Console commands it uses
@@ -422,6 +423,44 @@ that one line — the rest of `resource.toml`, comments included, is left alone.
   edits `autostart`.
 * A FiveM-style resource (`fxmanifest.lua`, no `resource.toml`) is listed but has
   no switch — SixM's `autostart` does not exist for it.
+
+### Uploading a resource
+
+At the bottom of the Resources tab, *Upload a resource* takes a `.zip`: one
+resource — its `resource.toml` (or `fxmanifest.lua` / `__resource.lua`) and its
+scripts — either inside a single folder or flat at the root. **Folder name**
+is what it is written as under `resources/`; it is offered from the file name as
+soon as a file is picked and can be edited. **Replace** overwrites a folder of
+that name instead of refusing.
+
+The zip is the raw request body (`POST /api/admin/resources/upload?name=...`),
+so nothing is base64-encoded on the way up. Admin only, like every other write
+on the tab.
+
+Everything an uploaded resource is checked against is the loader's own rule,
+applied before a byte is written, so a resource the server would refuse fails
+with a reason instead of a start-up error:
+
+* 6 MiB total and 512 files — the bundle limits the server enforces
+  (`larp_net::proto::MAX_BUNDLE`, `nui::MAX_FILES`); 4096 entries at most.
+* Path rules from `crates/sixm-script/src/nui.rs` `valid_path`: 240 bytes a path,
+  ASCII letters/digits/`. _ -` per segment, no leading or trailing dot, no
+  reserved device names, no `node_modules`, no dot names (the folder scanner
+  skips them anyway).
+* No symlinks, no encrypted entries, no absolute paths, no `..`.
+* One of the three manifest files has to be in the zip.
+
+The files land in `resources/<name>/` — a bind mount into the container, so
+nothing has to be restarted for them to be there — owned by whoever owns the
+`resources` folder (the account the container runs as), because a resource
+writes its own `store.json` beside its scripts. Replacing stops the resource
+first, since a resource is read when it loads. Then `refresh` and
+`start <name>` go to the console, and the reply is shown: the upload reports
+what the server said, not just that the bytes arrived.
+
+The unpack happens in a `.sixm-upload-*` directory beside the destination and is
+moved into place in one rename, so a rejected or failed upload leaves no
+half-written resource behind.
 
 Stopping a resource that other things depend on is up to you: stopping `chat`
 takes the chat box away, stopping `voice` the proximity voice. The list is a
