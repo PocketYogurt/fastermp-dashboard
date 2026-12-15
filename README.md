@@ -74,6 +74,7 @@ the server from a browser instead of a terminal.
   on/off switch that persists, a restart button and a search box
 * **Branding** — upload a logo, set the community name and tagline, add links
 * **Admins** — the game server's own admin list
+* **Users** — accounts for this panel and their roles
 
 Everything is live: the panel polls the server and the public page polls the
 panel, so both stay in step without a reload.
@@ -236,17 +237,44 @@ If `SIXM_ADMIN_USER` / `SIXM_ADMIN_PASSWORD` are unset the panel answers `503`
 rather than falling open. Change the password in `.env` and it takes effect on
 the next sign-in — existing sessions end with it.
 
-## Sign-in
+## Sign-in and accounts
 
-`/admin` is protected by a username and password from `.env`:
+`/admin` needs a login. There are two ways in, and they work together:
+
+**Accounts (multi-user).** Accounts live in `data/users.json` and each has a
+role:
+
+| Role | Can do |
+|---|---|
+| `admin` | everything, including the Users tab, the console, updates and the server's start/stop |
+| `moderator` | look at everything and moderate: kick, ban, unban, announce, whitelist, player notes |
+| `viewer` | look only — every change is refused |
+
+* **The first account is an admin.** With no accounts yet, `/admin/login` asks
+  you to create it (username, password twice, 10 characters or more).
+* Add more people under **Users** in the panel: a username, a password and a
+  role. Leaving the password empty on an existing username keeps it.
+* There is always at least one admin — the last one cannot be demoted or
+  removed. Removing the *only* account is allowed and returns the panel to the
+  `.env` login.
+* Passwords are stored as pbkdf2-hmac-sha256 hashes with a per-account salt, in
+  a `0600` file. A role change applies at the next request; deleting an account
+  ends its sessions at once.
+
+**The `.env` login** (`SIXM_ADMIN_USER` / `SIXM_ADMIN_PASSWORD`) keeps working
+as a break-glass admin for as long as those two are set — including after
+accounts exist, so creating the first account does not sign you out.
+
+Then, for everyone:
 
 * `GET /admin` without a session sends you to `/admin/login`, a normal sign-in
   form. No browser password dialog.
 * A successful sign-in sets an `HttpOnly`, `SameSite=Lax` session cookie (7 days,
   `Secure` when the request came over HTTPS). `/admin/logout` clears it and puts
-  you back on the public page.
+  you back on the public page. Each account has its own session.
 * `/api/admin/*` accepts that cookie **or** HTTP basic auth, so scripts still
-  work: `curl -u user:pass https://sixm.example.com/api/admin/host`.
+  work: `curl -u user:pass https://sixm.example.com/api/admin/host` (any
+  account, or the `.env` login).
 * `GET /`, `/api/status`, `/logo` and `/health` need no login.
 * A wrong password is answered after a short deliberate delay, but there is no
   real rate limiting — if the panel is on the public internet, put a proxy in
@@ -276,6 +304,7 @@ the next sign-in — existing sessions end with it.
 | `GET /api/admin/moderation` | login | bans, whitelist, invitations, refusals |
 | `GET`/`POST /api/admin/restarts` | login | the daily restart schedule |
 | `GET /api/admin/history?q=` | login | known players, playtime, notes |
+| `GET`/`POST /api/admin/users` | admin | accounts and roles |
 | `GET /api/admin/history/visits?key=` | login | one player's visits |
 | `POST /api/admin/history` | login | save a player note |
 | `GET /api/admin/activity?limit=` | login | the last actions the panel ran |
@@ -523,7 +552,8 @@ tools/near-probe.py               asks the game server for its own server-list
                                   description really reached the game
 docs/screenshots/                 the images in this README
 data/ (not in git)                the panel's own files: settings.json, activity.json,
-                                  autoupdate.json, restarts.json, players.db, a logo
+                                  autoupdate.json, restarts.json, players.db,
+                                  users.json, session.key, a logo
 .env.example                      configuration reference
 ```
 
