@@ -58,24 +58,21 @@ the server from a browser instead of a terminal.
   storage and load of the machine, the game container's own CPU and memory,
   restart controls (restart, restart now, cancel, a delayed restart, start and
   stop the server), and a log of the last actions taken from the panel
-* **Who can join** — `home`, `friends` or `everyone`, applied live
-* **Server settings** — name, description, tags, max players, welcome message
-* **World** — traffic and pedestrian density, time, weather, ambient on/off
-* **Resources** — every resource in the server's folder, its live status and
-  an on/off switch
-* **Players** — who is on and for how long, kick, ban, announce, and a
-  **history**: every visit, total playtime, last seen, and a note per player
-* **Moderation** — the ban list with unban, the whitelist switch, invitations
-  and who was turned away lately
+* **Players** — who is on and for how long, kick, ban, announce, a **history**
+  of every visit with playtime and a note per player, the **ban list** with
+  unban, and who the whitelist turned away lately
 * **Chat** — the game's chat as it happens, read from the server console
 * **Console** — the live server output (pause, filter, hide stats, clear), a box
   to type any console command, and a search over the whole log file
+* **Server settings** — everything about the server itself:
+  * name, description, tags, max players, welcome message (one Save, restarts)
+  * **who can join** — `home`, `friends` or `everyone`, applied live
+  * **upstream updates** — check, update, and a schedule for automatic updates
+  * **daily restarts** — up to 12 times a day, announced in game
+* **World** — traffic and pedestrian density, time, weather, ambient on/off
+* **Resources** — every resource in the server's folder, its live status, an
+  on/off switch that persists, a restart button and a search box
 * **Branding** — upload a logo, set the community name and tagline, add links
-* **Updates** — check upstream for a newer SixM build, run your update script,
-  and a **daily restart** schedule (up to 12 times a day, announced in game),
-  and **schedule it** to happen on its own (a time, days, optional "only when
-  nobody is connected"); a notice appears in the sidebar when one is available,
-  and clicking it opens the Updates tab
 * **Admins** — the game server's own admin list
 
 Everything is live: the panel polls the server and the public page polls the
@@ -385,26 +382,9 @@ dashboard always holds, never a second one.
   screen: newest first, up to 200 matches, reading backwards so it stays fast
   on a log that grows tens of MB a day.
 
-## Moderation
-
-Everything the moderation resource answers to, on one tab. Values come from
-`bans`, `whitelist` and `whitelist refused` on the console (cached a few
-seconds; refreshed at once after a change).
-
-* **Whitelist** — on or off, with the switch. Turning it on invites everyone
-  connected right now, as SixM does.
-* **Invitations** — the list with a Remove button each.
-* **Bans** — the ban list (number, name, date, who banned them, the reason) with
-  **Unban** on each. A ban is for the player's key; the reason is shown to them.
-* **Turned away lately** — recent whitelist refusals with an **Invite** button
-  (`whitelist add r<number>`).
-
-Bans and invitations are SixM's own files (`bans.json`, `whitelist.json`); this
-tab reads and changes them through SixM's commands, never by editing the files.
-
 ## Daily restarts
 
-On the Updates tab: up to 12 times a day (server local clock, comma separated),
+On the Server settings tab: up to 12 times a day (server local clock, comma separated),
 with an optional in-game announcement 30, 15, 10, 5, 2 and 1 minute before.
 At the time the stock `restart` goes to the console - the one that warns
 players for 30 seconds and stops cleanly, so their game reconnects by itself.
@@ -425,9 +405,29 @@ is a clean SIGTERM with the 15 second grace, and the console supervisor waits
 and re-attaches by itself when it comes back. Nothing is lost - `server.toml`
 and the rest live in the volume.
 
-## Player history
+## Players: the live list, moderation and history
 
-On the Players tab, below the live list: every player the panel has seen.
+Everything about the people who join is on one tab: who is connected now (with
+how long they have been on), announce, kick and ban, the ban list, who the
+whitelist turned away, and the history below.
+
+**Bans and refusals** come from the moderation resource's own commands. The
+values come from `bans`, `whitelist` and `whitelist refused` on the console
+(cached a few seconds; refreshed at once after a change):
+
+* **Bans** — number, name, date, who banned them and the reason, with **Unban**
+  on each. A ban is for the player's key; the reason is shown to them.
+* **Turned away lately** — recent whitelist refusals with an **Invite** button
+  (`whitelist add r<number>`).
+
+Bans and invitations are SixM's own files; this tab reads and changes them
+through SixM's commands, never by editing the files. Who needs an invitation is
+decided by **who can join** on Server settings — SixM's own three modes
+(`home`, `friends`, `everyone`).
+
+### Player history
+
+Below the live list: every player the panel has seen.
 
 * **Visits** — one row per session (start, how long, `still on` while open).
 * **Playtime** — the total across visits, counted to the last time the player
@@ -467,8 +467,8 @@ the chat resource prints every line it carries, and a tail picks those lines out
 
 ## Automatic updates
 
-The **Updates** tab has a schedule: a time of day, which days, and whether to
-wait for an empty server.
+On **Server settings**, under *Automatic updates*: a schedule with a time of
+day, which days, and whether to wait for an empty server.
 
 * The scheduler thread wakes every 20 s and looks at the clock in the server's
   **local time**. When the slot is due it runs the same check as *Check for
