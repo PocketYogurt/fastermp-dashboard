@@ -620,6 +620,11 @@ the chat resource prints every line it carries, and a tail picks those lines out
 
 ## Automatic updates
 
+When upstream has something new a notice appears in the sidebar (*An update for
+SixM is available*). Clicking it opens **Server settings** and scrolls straight
+to the *Upstream updates* card, with a brief outline so it is obvious where it
+went - on a phone it also closes the menu drawer on the way.
+
 On **Server settings**, under *Automatic updates*: a schedule with a time of
 day, which days, and whether to wait for an empty server.
 
