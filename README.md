@@ -56,16 +56,23 @@ the server from a browser instead of a terminal.
 
 * **Overview** — how many players are on (of the slot limit), CPU, memory,
   storage and load of the machine, the game container's own CPU and memory,
-  restart controls, and a log of the last actions taken from the panel
+  restart controls (restart, restart now, cancel, a delayed restart, start and
+  stop the server), and a log of the last actions taken from the panel
 * **Who can join** — `home`, `friends` or `everyone`, applied live
 * **Server settings** — name, description, tags, max players, welcome message
 * **World** — traffic and pedestrian density, time, weather, ambient on/off
 * **Resources** — every resource in the server's folder, its live status and
   an on/off switch
-* **Players** — who is on and for how long, kick, ban, announce
+* **Players** — who is on and for how long, kick, ban, announce, and a
+  **history**: every visit, total playtime, last seen, and a note per player
+* **Moderation** — the ban list with unban, the whitelist switch, invitations
+  and who was turned away lately
 * **Chat** — the game's chat as it happens, read from the server console
+* **Console** — the live server output (pause, filter, hide stats, clear), a box
+  to type any console command, and a search over the whole log file
 * **Branding** — upload a logo, set the community name and tagline, add links
 * **Updates** — check upstream for a newer SixM build, run your update script,
+  and a **daily restart** schedule (up to 12 times a day, announced in game),
   and **schedule it** to happen on its own (a time, days, optional "only when
   nobody is connected"); a notice appears in the sidebar when one is available,
   and clicking it opens the Updates tab
@@ -222,7 +229,7 @@ or as environment variables, which win over the file.
 | `SIXM_BUILD_FILE` | `$SIXM_SRC_DIR/crates/larp-net/src/lib.rs` | where the build number lives |
 | `SIXM_UPDATE_SCRIPT` | `$SIXM_APP_DIR/update.sh` | what the Updates button runs |
 | `SIXM_RESOURCES_DIR` | `resources` beside `server.toml` | the folder the Resources tab lists |
-| `SIXM_DATA_DIR` | `data` beside the script | this panel's own settings and logo |
+| `SIXM_DATA_DIR` | `data` beside the script | the panel's own data: branding, activity, schedules, `players.db` |
 | `SIXM_LISTEN_HOST` | `0.0.0.0` | address to listen on |
 | `SIXM_LISTEN_PORT` | `8095` | port to listen on |
 | `SIXM_PUBLIC_HOST` | *(request host)* | address shown to players |
@@ -266,6 +273,14 @@ the next sign-in — existing sessions end with it.
 | `GET`/`POST /api/admin/update` | login | upstream version check, run the update |
 | `GET`/`POST /api/admin/autoupdate` | login | the update schedule |
 | `GET /api/admin/chat?since=` | login | the game's chat (`since` = last seq seen) |
+| `GET /api/admin/console?since=` | login | console output (tail; `since` = line number) |
+| `POST /api/admin/console` | login | `{"command": "..."}` — type into the console |
+| `GET /api/admin/console/search?q=` | login | search the whole console log file |
+| `GET /api/admin/moderation` | login | bans, whitelist, invitations, refusals |
+| `GET`/`POST /api/admin/restarts` | login | the daily restart schedule |
+| `GET /api/admin/history?q=` | login | known players, playtime, notes |
+| `GET /api/admin/history/visits?key=` | login | one player's visits |
+| `POST /api/admin/history` | login | save a player note |
 | `GET /api/admin/activity?limit=` | login | the last actions the panel ran |
 | `GET`/`POST /api/admin/resources` | login | list resources, turn one on or off |
 | `GET /api/admin/update/log` | login | log of the running update |
@@ -351,6 +366,79 @@ takes the chat box away, stopping `voice` the proximity voice. The list is a
 plain view of the folder — a resource added there appears after the next refresh
 (or a `refresh` on the console).
 
+## Console
+
+The Console tab is the server's own output, live. It reads the same log the
+chat tail does (`console.out`), keeps the newest 3000 lines in memory, and
+polls once a second while the tab is open - the same `docker attach` the
+dashboard always holds, never a second one.
+
+* **Pause / Resume** stops the view refreshing; **Clear** empties what is shown
+  (the buffer keeps filling).
+* **Filter** shows only lines containing the text; **hide stats** drops the
+  `[stats] STATS` lines the stats resource streams while anyone is connected -
+  they are most of the volume.
+* **The command box** types a line into the console: anything SixM takes in its
+  own window (`help` lists them). Up and Down recall what you sent (kept in the
+  browser). Every command is written to the activity log on the Overview.
+* **Search the log** greps the whole console file, not just the window on
+  screen: newest first, up to 200 matches, reading backwards so it stays fast
+  on a log that grows tens of MB a day.
+
+## Moderation
+
+Everything the moderation resource answers to, on one tab. Values come from
+`bans`, `whitelist` and `whitelist refused` on the console (cached a few
+seconds; refreshed at once after a change).
+
+* **Whitelist** — on or off, with the switch. Turning it on invites everyone
+  connected right now, as SixM does.
+* **Invitations** — the list with a Remove button each.
+* **Bans** — the ban list (number, name, date, who banned them, the reason) with
+  **Unban** on each. A ban is for the player's key; the reason is shown to them.
+* **Turned away lately** — recent whitelist refusals with an **Invite** button
+  (`whitelist add r<number>`).
+
+Bans and invitations are SixM's own files (`bans.json`, `whitelist.json`); this
+tab reads and changes them through SixM's commands, never by editing the files.
+
+## Daily restarts
+
+On the Updates tab: up to 12 times a day (server local clock, comma separated),
+with an optional in-game announcement 30, 15, 10, 5, 2 and 1 minute before.
+At the time the stock `restart` goes to the console - the one that warns
+players for 30 seconds and stops cleanly, so their game reconnects by itself.
+
+* One restart per configured time per day; the day is remembered so a panel
+  restart does not repeat it.
+* **Cancel a countdown** sends `restart cancel`.
+* A delayed restart is also on the Overview (`Restart in`: `90` seconds or `5m`
+  minutes, an hour at most).
+* This is separate from the automatic **update** schedule: that one looks for a
+  new build, this one only restarts.
+
+## Start and stop the server
+
+The Overview has **Start server** and **Stop server** beside the restart
+buttons. They drive the container (`docker start` / `docker stop -t 15`): stop
+is a clean SIGTERM with the 15 second grace, and the console supervisor waits
+and re-attaches by itself when it comes back. Nothing is lost - `server.toml`
+and the rest live in the volume.
+
+## Player history
+
+On the Players tab, below the live list: every player the panel has seen.
+
+* **Visits** — one row per session (start, how long, `still on` while open).
+* **Playtime** — the total across visits, counted to the last time the player
+  was seen on the poll (every 5 s).
+* **Last seen** and a search box over name or key.
+* **A note** per player, saved on the button.
+
+Kept in `data/players.db` (sqlite, standard library) - the dashboard's own file,
+separate from anything SixM writes. The poller records it: a player who appears
+opens a visit, one who goes closes theirs. Deleting the file resets the history.
+
 ## Chat
 
 The Chat tab shows what players are saying. There is no chat API to ask, so the
@@ -434,6 +522,8 @@ tools/near-probe.py               asks the game server for its own server-list
                                   entry — the honest check that a saved name or
                                   description really reached the game
 docs/screenshots/                 the images in this README
+data/ (not in git)                the panel's own files: settings.json, activity.json,
+                                  autoupdate.json, restarts.json, players.db, a logo
 .env.example                      configuration reference
 ```
 
