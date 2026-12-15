@@ -231,6 +231,7 @@ or as environment variables, which win over the file.
 | `SIXM_CERT_FILE` | `sixm-server.cert` beside `server.toml` | certificate to fingerprint |
 | `SIXM_BUILD_FILE` | `$SIXM_SRC_DIR/crates/larp-net/src/lib.rs` | where the build number lives |
 | `SIXM_UPDATE_SCRIPT` | `$SIXM_APP_DIR/update.sh` | what the Updates button runs |
+| `SIXM_VERSION_FILE` | `$SIXM_APP_DIR/version` | the release pin `update.sh` reads: a tag, or empty for latest |
 | `SIXM_RESOURCES_DIR` | `resources` beside `server.toml` | the folder the Resources tab lists |
 | `SIXM_DATA_DIR` | `data` beside the script | the panel's own data: branding, activity, schedules, `players.db` |
 | `SIXM_LISTEN_HOST` | `0.0.0.0` | address to listen on |
@@ -312,6 +313,7 @@ The public page and the sign-in page are single-column at that width already.
 | `GET /api/admin/host` | login | CPU, memory, storage, container usage |
 | `GET`/`POST /api/admin/update` | login | upstream version check, run the update |
 | `GET`/`POST /api/admin/autoupdate` | login | the update schedule (`mode` = `schedule` or `interval`, `interval_hours`) |
+| `GET`/`POST /api/admin/versions` | login / admin | installed build, the release list and the pin; POST `{tag}` pins and rebuilds |
 | `GET /api/admin/chat?since=` | login | the game's chat (`since` = last seq seen) |
 | `GET /api/admin/console?since=` | login | console output (tail; `since` = line number) |
 | `POST /api/admin/console` | login | `{"command": "..."}` — type into the console |
@@ -656,6 +658,39 @@ the chat resource prints every line it carries, and a tail picks those lines out
   at that time, or yesterday if that would be in the future.
 * The list is read-only. Use *Announce* on the Players tab, or `/say` from the
   server console, to speak.
+
+## Server version
+
+The server is built from the git checkout (`SIXM_SRC_DIR`), so *which version*
+is which commit the checkout sits on. On **Server settings**, the *Server
+version* card picks it: **Installed** (build, tag, commit), **Tracking**
+(`latest - follows upstream`, or the pin), and a **Run** list of the published
+releases — newest first, each `build N — p11.NNN (date)` — plus
+*Latest release - track upstream*.
+
+* **Apply** writes the pin and starts `update.sh`, the same script the *Update*
+  button runs. Nothing else is a second code path: the image is rebuilt and the
+  container recreated (2–3 minutes, players are dropped), and the log of that
+  run appears in the card.
+* The pin is the one line in `update.sh`'s `version` file beside it
+  (`SIXM_VERSION_FILE`, default `<SIXM_APP_DIR>/version`): either a tag such as
+  `p11.196`, or empty for *latest*. `update.sh` reads it, so the pin holds for
+  every way in — the *Update* button, the daily `--check`, the automatic
+  updates. `update.sh --version p11.196` / `--version latest` does the same from
+  a shell.
+* **Pinned, nothing moves on its own.** The automatic updates return `pinned`
+  and record that in *Last automatic attempt*; the *Upstream updates* card
+  reads `pinned to build 191 (p11.196)` and the sidebar notice stays hidden,
+  instead of offering an update that would undo the pin.
+* Switching checks out the tag detached, so the pin also survives a dashboard
+  restart. Setting it back to *latest* checks `main` out again and pulls.
+* **A build change means the client protocol changed** — players need the
+  matching game mod on their side. The card says so before the confirm.
+* The list comes from the repository's releases (cached 10 minutes; *Reload
+  list* forces it). A tag has to exist — an unknown one is refused with
+  `no such release p11.99999`, and the build shown for it is read from that
+  tag's own `crates/larp-net/src/lib.rs`, not from the tree that happens to be
+  checked out.
 
 ## Automatic updates
 
