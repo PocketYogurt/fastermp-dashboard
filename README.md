@@ -76,8 +76,8 @@ the server from a browser instead of a terminal.
 * **World** — traffic and pedestrian density, time, weather, ambient on/off
 * **Resources** — every resource in the server's folder, its live status, an
   on/off switch that persists, a restart button, a refresh button and a search box
-* **Files** — read-only browsing of the server's data folder (key files listed,
-  never shown)
+* **Files** — a file manager for the server's data folder: view, edit, create,
+  upload, delete (key files listed, never touched)
 * **Branding** — the panel's appearance (accent colour, text size, typeface),
   upload a logo, set the community name and tagline, add links
 * **Admins** — the game server's own admin list
@@ -440,27 +440,49 @@ server down it only re-reads the inventory on disk.
 
 ## Server files
 
-The **Files** tab is a read-only browser over the server's data folder — what
-the container sees as `/data` (`SIXM_SERVER_TOML`'s directory): `server.toml`,
+The **Files** tab is a file manager over the server's data folder — what the
+container sees as `/data` (`SIXM_SERVER_TOML`'s directory): `server.toml`,
 `admins.txt`, the `resources` folders and the `store.json` files they keep, the
-certificate. Click a folder to open it, **Up** goes back, **Reload** reads the
-folder again; **View** on a file shows its text below the list.
+certificate.
 
-Admin only, for reading as well as listing: a viewer sees the status page but
-not the server's own files.
+| | |
+|---|---|
+| **Open / Up / Reload** | walk the folder; the path is shown at the top |
+| **View** | a text file's contents under the list, in a `pre` box |
+| **Edit** | the same box becomes a textarea with **Save** / **Cancel** (files up to 256 kB, the read limit) |
+| **New file / New folder** | named in the box beside the buttons, created in the folder that is open |
+| **Upload** | one or more local files, put into the folder that is open; a name that is already there is replaced |
+| **Delete** | a file, or a folder and everything in it, after a confirm |
 
-* **A `.key` file is listed, never read** — the row shows a `key` tag and no
-  View button, and the API answers `a key file is listed but never shown`.
-  The private key stays private.
-* **Nothing outside the folder can be named.** The path is resolved and checked
-  against the data folder, so a `..` or a symlink pointing elsewhere is refused
-  (`not a path inside the server's data folder`) and a symlink out of the tree
-  is not listed at all.
-* A file is shown up to 256 kB (the card says when it was cut); a binary file
-  is refused with its size instead of being printed. A folder is listed up to
-  400 entries, then "and N more not shown".
+Admin only, for writing as well as reading: a viewer gets 403 from every
+`/api/admin/files*` route.
+
+* **A `.key` file is listed, never read, written or deleted** — the row shows a
+  `key` tag and no buttons at all, and the API answers `a key file is listed but
+  never shown` / `a key file is never written from the panel` / `a key file is
+  the server's identity`. The private key stays private.
+* **Nothing outside the folder can be named.** Every path is resolved and
+  checked against the data folder, so a `..` or a symlink pointing elsewhere is
+  refused (`not a path inside the server's data folder`) and a symlink out of
+  the tree is not listed at all.
+* **Writes keep their owner.** A saved or replaced file keeps the ownership and
+  mode it had; a new file takes the ownership of the folder it is in (so
+  everything under `resources/` stays owned by the container's account, which is
+  what a resource needs to write its own `store.json`). Writes go through a
+  temporary file in the same folder and one rename — a save cannot leave half a
+  file.
+* Under `resources/`, every change is followed by the console's `refresh`, so
+  the server picks the folder up at once. Deleting a resource folder stops that
+  resource first.
+* Limits: 256 kB shown, 1 MB per save or upload, a text file must not contain a
+  NUL byte (so a binary file cannot be saved by accident), 400 entries listed
+  per folder ("and N more not shown"). The data folder itself and the top-level
+  `resources` folder cannot be deleted — delete what is inside them instead.
 * `GET /api/admin/files?path=` lists a folder, `GET /api/admin/files/read?path=`
-  returns one file's text.
+  returns one file's text; `POST /api/admin/files` takes
+  `{"op": "write", "path", "text"}`, `{"op": "create", "dir", "name", "kind"}`
+  or `{"op": "delete", "path"}`; `POST /api/admin/files/upload?path=&name=` takes
+  the file itself as the request body.
 
 ## Console
 
