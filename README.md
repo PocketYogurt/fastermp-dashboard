@@ -56,11 +56,14 @@ the server from a browser instead of a terminal.
 
 * **Overview** — how many players are on (of the slot limit), CPU, memory,
   storage and load of the machine, the game container's own CPU and memory,
+  **history charts** (players, game CPU and memory over 1 h, 24 h, 7 d or 30 d),
   restart controls (restart, restart now, cancel, a delayed restart, start and
-  stop the server), and a log of the last actions taken from the panel
-* **Players** — who is on and for how long, kick, ban, announce, a **history**
-  of every visit with playtime and a note per player, the **ban list** with
-  unban, and who the whitelist turned away lately
+  stop the server), a **watchdog** that restarts a silent server, and a log of
+  the last actions taken from the panel
+* **Players** — who is on and for how long, kick, ban, announce, **Message**
+  and **Warn** a player privately, a **history** of every visit with playtime
+  and a note per player, the **ban list** with unban, and who the whitelist
+  turned away lately
 * **Chat** — the game's chat as it happens, read from the server console
 * **Console** — the live server output (pause, filter, hide stats, clear), a box
   to type any console command, and a search over the whole log file
@@ -69,10 +72,12 @@ the server from a browser instead of a terminal.
   * **who can join** — `home`, `friends` or `everyone`, applied live
   * **upstream updates** — check, update, and a schedule for automatic updates
   * **daily restarts** — up to 12 times a day, announced in game
+  * **backups** — snapshots of the server's data, verify and restore
 * **World** — traffic and pedestrian density, time, weather, ambient on/off
 * **Resources** — every resource in the server's folder, its live status, an
   on/off switch that persists, a restart button and a search box
-* **Branding** — upload a logo, set the community name and tagline, add links
+* **Branding** — the panel's appearance (accent colour, text size, typeface),
+  upload a logo, set the community name and tagline, add links
 * **Admins** — the game server's own admin list
 * **Users** — accounts for this panel and their roles
 
@@ -306,6 +311,10 @@ Then, for everyone:
 | `GET /api/admin/history?q=` | login | known players, playtime, notes |
 | `GET`/`POST /api/admin/users` | admin | accounts and roles |
 | `GET /api/admin/history/visits?key=` | login | one player's visits |
+| `GET /api/admin/metrics?window=` | login | minute samples for the charts |
+| `GET`/`POST /api/admin/watchdog` | login | the hang watchdog |
+| `GET`/`POST /api/admin/backups` | admin | snapshots: create, verify, restore, delete, schedule |
+| `GET`/`POST /api/admin/appearance` | login / admin | accent colour, text size, typeface |
 | `POST /api/admin/history` | login | save a player note |
 | `GET /api/admin/activity?limit=` | login | the last actions the panel ran |
 | `GET`/`POST /api/admin/resources` | login | list resources, turn one on or off |
@@ -468,6 +477,80 @@ Kept in `data/players.db` (sqlite, standard library) - the dashboard's own file,
 separate from anything SixM writes. The poller records it: a player who appears
 opens a visit, one who goes closes theirs. Deleting the file resets the history.
 
+## History charts
+
+The Overview keeps one sample a minute in `data/metrics.db`: players online, the
+game container's CPU and memory, and the host CPU. Four buttons switch the range
+(1 h, 24 h, 7 d, 30 d). Each series is drawn as an inline SVG line - no chart
+library - with the current value and the peak for the range.
+
+Samples are thinned to at most 120 points (players take the peak of each bucket,
+CPU and memory the average) and are pruned after 30 days.
+
+## Watchdog
+
+The console is the server's only interface, so a server that stops answering it
+is wedged as far as this panel can tell. The watchdog watches the age of the last
+console reply and, with it switched on, restarts the container when that has
+been silent for longer than the threshold (90 s by default).
+
+* At most **three restarts an hour**, then it stops trying and says so - a
+  genuinely broken server is not restarted in a loop. An hour later it may try
+  again.
+* While the panel itself is starting up the console has not answered yet, so it
+  waits one full threshold before counting that as silence.
+* A stopped container is not the watchdog's business: it only restarts one that
+  is running.
+* Every restart is written to the last-actions log.
+
+## Backups
+
+Snapshots of the server's data directory, under `data/backups/<id>/`: the files
+plus a manifest with a SHA-256 for each of them. Covered: `server.toml`,
+`admins.txt`, `names.txt`, `bans.json`, `whitelist.json`,
+`whitelist-enabled.json`, `sixm-server.character-names.json`, `sixm-server.key`,
+`sixm-server.cert`, `sixm-server.cert.key`, `resources/` and `data/` when present.
+
+* **Create snapshot now** takes a manual one. **Verify** re-hashes every file and
+  says which one differs. **Delete** removes it.
+* **Restore** puts a snapshot back over the data directory, replacing each
+  covered path (so files added inside `resources/` later are removed too). It
+  refuses while the server is running, refuses a snapshot that does not verify,
+  and takes a **pre-restore** snapshot of the current state first so the restore
+  can be undone.
+* **Daily backup** — a time (UTC) and how many automatic snapshots to keep
+  (all, 7, 14 or 30). Manual and pre-restore snapshots are never rotated away.
+  At the time the server is announced, stopped, snapshotted and started again.
+
+A snapshot contains the server key, so `data/backups/` is mode `0700`. Keep a
+copy off the machine as well.
+
+## Appearance
+
+**Branding → Appearance** sets the panel's accent colour, text size (13-18 px)
+and typeface (system sans, serif, monospace or rounded). It is stored in
+`settings.json` and applied as a CSS override on every page, so it is one look
+for everyone who signs in - like the logo.
+
+## Staff tools: private messages and warnings
+
+With the `stafftools` resource running (this repo ships it; install it into the
+server's `resources/` folder and `start stafftools`), each connected player gets
+a **Message** and a **Warn** button on the Players tab:
+
+* **Message** sends a private notice only that player sees (`Staff: ...`).
+* **Warn** sends a private warning (`Warning: ...`) and logs it.
+
+Both send the player's number **and** their short key to the console command, so
+a reconnect that reuses a number cannot deliver the message to somebody else -
+the resource answers `that player has changed` and the panel shows it. The
+commands are console-only (`staffnotice`, `staffwarn`, `staffstatus`); a player's
+own client can never choose who is told off.
+
+The same resource adds a **Staff** page to the in-game F3 menu with an *Ask staff
+for help* row; pressing it prints `[staff] #7 Name asked for help` on the console,
+which the Console tab shows.
+
 ## Chat
 
 The Chat tab shows what players are saying. There is no chat API to ask, so the
@@ -551,6 +634,8 @@ tools/near-probe.py               asks the game server for its own server-list
                                   entry — the honest check that a saved name or
                                   description really reached the game
 docs/screenshots/                 the images in this README
+companion/stafftools/             optional in-game resource: F3 "ask for help",
+                                  private notices and warnings
 data/ (not in git)                the panel's own files: settings.json, activity.json,
                                   autoupdate.json, restarts.json, players.db,
                                   users.json, session.key, a logo

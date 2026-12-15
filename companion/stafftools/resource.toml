@@ -1,0 +1,6 @@
+# Staff tools from the web panel: a private notice or a warning to one player,
+# and an "ask staff for help" row in the F3 menu.
+description = "Private notices and warnings from the dashboard"
+version = "1.0"
+server_scripts = ["server.luau"]
+client_scripts = ["client.luau"]
