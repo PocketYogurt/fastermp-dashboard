@@ -15,7 +15,7 @@
 # cannot be mangled by the shell.
 set -u
 
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 ENVFILE="$HERE/../.env"
 
 envval() {  # key, default - plain first match in .env, no shell expansion
