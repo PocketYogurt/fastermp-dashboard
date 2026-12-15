@@ -46,20 +46,21 @@ the server from a browser instead of a terminal.
 **The public page** — what you send people who want to join:
 
 * server name, description, online/offline, uptime, build number
-* who is connected right now, and how many slots are taken
+* who is connected right now, how long they have been on, and how many slots
+  are taken
 * the join address, the invite code and the certificate fingerprint, each with a
   copy button
 * your logo, community name, tagline and links (Discord, website, …)
 
 **The admin panel** (behind a login) — what you change:
 
-* **Overview** — CPU, memory, storage and load of the machine, the game
-  container's own CPU and memory, restart controls, and a log of the last
-  actions taken from the panel
+* **Overview** — how many players are on (of the slot limit), CPU, memory,
+  storage and load of the machine, the game container's own CPU and memory,
+  restart controls, and a log of the last actions taken from the panel
 * **Who can join** — `home`, `friends` or `everyone`, applied live
 * **Server settings** — name, description, tags, max players, welcome message
 * **World** — traffic and pedestrian density, time, weather, ambient on/off
-* **Players** — kick, ban, announce
+* **Players** — who is on and for how long, kick, ban, announce
 * **Chat** — the game's chat as it happens, read from the server console
 * **Branding** — upload a logo, set the community name and tagline, add links
 * **Updates** — check upstream for a newer SixM build, run your update script,
@@ -293,6 +294,29 @@ filled by the browser tab's own JavaScript, so any reload emptied it.
 A settings save is recorded when it *finishes* (it runs in the background), so
 the entry carries the final result rather than "writing…". A scheduled update is
 recorded as `automatic update`.
+
+## How long each player has been on
+
+The player list shows a session time per player ("connected 1h 23m"), on the
+admin Players tab and on the public page. It comes from the server's own join
+line in the console log:
+
+```
+23:52:24 192.0.2.10:54062: #16 Mythic (d5b05b66) in; 4 players build=191
+```
+
+The newest such line for a player's key is the start of their current session, so
+a reconnect starts a fresh one (a dropped link that comes back prints the line
+again). The entry is looked up in the log the first time a player is seen and
+dropped once they are gone from the player list — nothing is written to disk.
+
+The log line carries a time of day and no date, so the date is inferred: today
+at that time, or yesterday when that would be in the future. The container start
+bounds it — a session cannot predate the container, so a player who has somehow
+been on for more than a day reads as connected since the last start.
+
+`GET /api/status` carries `since` (epoch) and `connected_s` (seconds) on each
+player entry, or `null` when the log has no join line for them.
 
 ## Chat
 
