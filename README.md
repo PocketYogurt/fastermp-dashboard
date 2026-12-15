@@ -311,7 +311,7 @@ The public page and the sign-in page are single-column at that width already.
 | `GET`/`POST /api/admin/branding` | login | logo, community name, links |
 | `GET /api/admin/host` | login | CPU, memory, storage, container usage |
 | `GET`/`POST /api/admin/update` | login | upstream version check, run the update |
-| `GET`/`POST /api/admin/autoupdate` | login | the update schedule |
+| `GET`/`POST /api/admin/autoupdate` | login | the update schedule (`mode` = `schedule` or `interval`, `interval_hours`) |
 | `GET /api/admin/chat?since=` | login | the game's chat (`since` = last seq seen) |
 | `GET /api/admin/console?since=` | login | console output (tail; `since` = line number) |
 | `POST /api/admin/console` | login | `{"command": "..."}` — type into the console |
@@ -625,25 +625,41 @@ SixM is available*). Clicking it opens **Server settings** and scrolls straight
 to the *Upstream updates* card, with a brief outline so it is obvious where it
 went - on a phone it also closes the menu drawer on the way.
 
-On **Server settings**, under *Automatic updates*: a schedule with a time of
-day, which days, and whether to wait for an empty server.
+On **Server settings**, under *Automatic updates*: **Run** picks between two
+schedules — *at a time of day* (a clock time plus which days) and *every so
+many hours* (1–168, counted from the last attempt). They are mutually
+exclusive, by construction:
+
+* Only one is in use: the mode that is not selected has its rows dimmed and its
+  inputs **disabled**, and `saveAuto` sends only the selected group, so one
+  cannot be set while the other is. The values of the inactive group stay in
+  the file and come back when you switch back.
+* `mode` in `data/autoupdate.json` (`"schedule"` or `"interval"`) is what the
+  scheduler reads; the other group's fields are stored but never looked at.
+* **Only when empty** (on by default) applies to whichever mode is in use.
+
+Both modes run the same check as *Check for updates* and, **only if upstream
+really has something new**, start the same `update.sh` the *Update* button
+starts. There is no second code path.
 
 * The scheduler thread wakes every 20 s and looks at the clock in the server's
-  **local time**. When the slot is due it runs the same check as *Check for
-  updates* and, **only if upstream really has something new**, starts the same
-  `update.sh` the *Update* button starts. There is no second code path.
-* **One attempt per day.** Once it has run (or found nothing to do) that day is
-  marked, so a dashboard restart does not make it fire again. Enabling the
-  schedule after today's slot has passed waits for the next one instead of
-  updating the moment you tick the box.
-* **Only when empty** (on by default) postpones the run while players are
-  connected and retries every 20 s, so it happens when the last player leaves —
-  until midnight, when that day's slot is gone.
+  **local time**.
+* **One attempt per slot.** In clock mode the day is marked once it has run (or
+  found nothing to do), so a dashboard restart does not make it fire again;
+  enabling after today's slot has passed waits for the next one instead of
+  updating the moment you tick the box. In interval mode the attempt is
+  timestamped instead, and the next one is that plus the interval — enabling
+  or switching mode starts the count from now, not with a run at once.
+* **Only when empty** postpones the run while players are connected and retries
+  every 20 s, so it happens when the last player leaves — in clock mode until
+  midnight, when that day's slot is gone; in interval mode until the server
+  empties, since the interval is still running.
 * A failed check backs off for 30 minutes, a refused start for 10, rather than
-  hammering upstream.
+  hammering upstream. Switching mode clears that backoff.
 * The schedule lives in `data/autoupdate.json`; the last attempt and its result
   are shown under the controls ("22:57 checked: already up to date",
-  "postponed: 2 players connected").
+  "postponed: 2 players connected"). *Next automatic update* reads "due now"
+  when a run is being postponed or retried.
 * A scheduled run is logged in the same output box as a manual one.
 
 The server's own restart message tells players the game reconnects by itself, so
