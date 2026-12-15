@@ -71,6 +71,7 @@ the server from a browser instead of a terminal.
   * **who can join** — `home`, `friends` or `everyone`, applied live
   * **upstream updates** — check, update, and a schedule for automatic updates
   * **daily restarts** — up to 12 times a day, announced in game
+  * **admin tags** — the tag admins show in chat and on nameplates
   * **backups** — snapshots of the server's data, verify and restore
 * **World** — traffic and pedestrian density, time, weather, ambient on/off
 * **Resources** — every resource in the server's folder, its live status, an
@@ -342,6 +343,24 @@ admin add|remove <player>    announce <text>    kick|ban #id [reason]
 normal); the panel sets them live *and* writes them to `server.toml` so they
 survive a restart. `ambient off` overrides both.
 
+### Machine-readable status (build 192+)
+
+SixM 192 answers two commands with one line of JSON instead of text:
+
+```
+players --json     {"sixm_status":1,"players":[{"id":7,"name":"Ann","key":"ab12cd34"}]}
+resources --json   {"sixm_status":1,"resources":[{"name":"chat","running":true,"version":"1.3","kib":958}]}
+```
+
+The panel asks for those first for the player list, the resource list and the
+players count, and falls back to the plain-text reply when a server does not
+know the flag (the plain form is asked with the same round trip, so an older
+build costs nothing extra). The JSON is thinner than the text in two ways it
+does not matter for: `description` and whether a resource sends client files
+are read from each `resource.toml` on disk instead, and `generation` is shown
+only when the text reply supplied it. Names are treated as display text and
+short keys as hints, as the docs say.
+
 ## Last actions
 
 Every action the panel runs - restart, who-can-join, kick, announce, a settings
@@ -548,6 +567,30 @@ own client can never choose who is told off.
 The same resource adds a **Staff** page to the in-game F3 menu with an *Ask staff
 for help* row; pressing it prints `[staff] #7 Name asked for help` on the console,
 which the Console tab shows.
+
+## Admin tags
+
+Build 192 can show a tag in front of an admin's name in chat and on their
+nameplate, as `[Admin] Ann: hi`. **Server settings → Admin tags** sets where that
+starts for every admin (`[admin_tag]` in `server.toml`):
+
+| Setting | `server.toml` | What it does |
+|---|---|---|
+| Tag | `enabled` (true) | show a tag on admins at all |
+| Word | `text` ("Admin") | the word, 1-16 characters |
+| Colour | `color` ("red") | `red`, `orange`, `yellow`, `green`, `blue`, `purple`, `pink`, `white`, `grey`, or `#rrggbb` |
+| Brackets | `brackets` (true) | `[Admin]` rather than `Admin` |
+| Bold | `bold` (false) | bold tag |
+
+It needs the chat resource. Each admin can still change their own tag in the
+game with `/tag`, and `/tag reset` goes back to these settings - the panel sets
+the starting point, not their choice. A colour the server cannot read or a word
+that is empty or too long stops startup, so the panel checks both before it
+writes anything.
+
+With the tag on, the line the server prints to its console carries it too:
+`[chat] [Admin] Ann: hello`. The Chat tab pulls the tag out and shows it as a
+badge in front of the name, so the name stays the name.
 
 ## Chat
 
