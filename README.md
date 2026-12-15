@@ -285,6 +285,16 @@ Then, for everyone:
   real rate limiting — if the panel is on the public internet, put a proxy in
   front of it that has some.
 
+## On a phone
+
+Under 900 px the sidebar is a **slide-in drawer** rather than a strip across the
+top: a menu button in the header opens it, and tapping a tab, tapping outside
+it or Escape closes it. The drawer scrolls on its own if the list is long, and
+the page behind it does not scroll while it is open. Above 900 px the sidebar is
+the usual fixed column.
+
+The public page and the sign-in page are single-column at that width already.
+
 ## Endpoints
 
 | | | |
