@@ -802,6 +802,48 @@ pgrep -af console-supervisor
 printf 'players\n' > /home/sixm/console.in && tail -2 /home/sixm/console.out
 ```
 
+## Making changes
+
+**Test first, then push.** The checkout the panel runs from *is* the file you
+edited — `dash-start.sh` starts `sixm_dash.py` from this directory — so what
+you edit, restart and check is by definition what you commit. There is no CI
+here (no `.gitea/`, no `.github/`): nothing runs the code after a push, so the
+proof has to come before it.
+
+1. edit `sixm_dash.py`
+2. `python3 -m py_compile sixm_dash.py`
+3. restart the panel and exercise the real path — the HTTP endpoint, the page
+   as served, the console command the change sends
+4. fix what that finds; commit only once it passes
+5. `git push origin main` in the same session, then check
+   `git log --oneline -1 origin/main` is the commit you just made
+
+Why that order:
+
+* **A push is only a copy.** `origin` is Gitea on another host. Pushing first
+  would mean testing the same file on the same host anyway, just with unproven
+  code already on the remote.
+* **The working tree is the deployment.** A commit is exactly the bytes that
+  were run and checked, which is what makes the history worth reading — a
+  message like "validated against the loader rules" was written after a bad
+  zip was actually refused, not before.
+* **The one cost** is the window between commit and push: a host that died
+  there would leave the work only in this directory's `.git`. Keep the window
+  short by committing and pushing together — never leave a ready change
+  sitting local.
+
+Two cases that get said out loud rather than assumed:
+
+* A change that cannot be checked without a restart or dropping players (a
+  setting that restarts the server, a version pin, an update) — do not push it
+  as verified; say so, and let the operator run it first.
+* After any `git pull` in this directory, check `HEAD` against `origin/main`
+  before believing the running code is the new code. A stale checkout has
+  already been built once under the impression a fix was in.
+
+`docs/instances.md` says the same thing from the other side: before cloning for
+a second instance, if `origin/main..main` is not empty, push first.
+
 ## Files
 
 ```
