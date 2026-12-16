@@ -627,14 +627,24 @@ for everyone who signs in - like the logo.
 
 ## A public demo: the read-only login on the public page
 
-**Branding → Demo login** takes a username and a password. With both filled, the
-*public* page prints them next to a link to the panel:
+Everything in this section is **off unless the instance asks for it**:
+
+```bash
+SIXM_DEMO=yes        # in the .env. Absent, no, 0 or empty: the Demo login
+                     # card is not served at all and the keys are not accepted
+```
+
+With `SIXM_DEMO=yes`, **Branding → Demo login** takes a username and a password.
+With both filled, the *public* page prints them next to a link to the panel:
 
 > **Live demo** - sign in to the admin panel as `demo` / `…` - view only -
 > **Open the panel →**
 
-Either box empty and the line is not shown at all, so an ordinary deployment
-never has to think about it.
+Either box empty and the line is not shown either. Without `SIXM_DEMO=yes` the
+card is not in the page markup, `demo_user` / `demo_pass` are not in
+`/api/status` and the branding POST ignores them — an ordinary deployment
+carries none of this. The flag is read from the `.env` like everything else, so
+flipping it takes effect without a restart.
 
 It is only the line of text. The account itself is made on **Users** and should
 be given the **viewer** role, which can read everything and change nothing:
