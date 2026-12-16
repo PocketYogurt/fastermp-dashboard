@@ -762,11 +762,21 @@ on purpose and the cards say so:
 | **Dashboard updates** | this panel only (its own git checkout) | the panel, ~2 s |
 | **Automatic server updates** | the game server, on a schedule | the container, 2-3 min |
 
-When upstream has something new a notice appears in the sidebar (*A SixM server
-update is available*); a new dashboard commit raises its own (*A SixM Dashboard
-update is available*). Clicking either opens **Server settings** and scrolls
-straight to its card, with a brief outline so it is obvious where it went - on a
-phone it also closes the menu drawer on the way.
+When upstream has something new, a notice appears in the sidebar. There is
+**one** notice and it names whichever of the two is waiting:
+
+| what is waiting | the notice reads | the click lands on |
+|---|---|---|
+| a game server build | *A SixM server update is available* | the **SixM server updates** card |
+| a dashboard commit | *A SixM Dashboard update is available* | the **Dashboard updates** card |
+| both | *SixM server and dashboard updates are available*, with both pairs of versions in the line under it | the **SixM server updates** card (the two cards are side by side, so the other is in view too) |
+
+Nothing is waiting → the notice is hidden, and so it is while a server pin is
+set or while the dashboard checkout has uncommitted changes (in both cases
+there is an update it must not take). Clicking opens **Server settings**, scrolls
+straight to that card and gives it a brief outline - on a phone it also closes
+the menu drawer on the way. The dashboard check re-runs on a five-minute timer
+while the panel is open, so a new dashboard commit shows up on its own.
 
 On **Server settings**, under *Automatic server updates*: **Run** picks between two
 schedules — *at a time of day* (a clock time plus which days) and *every so
@@ -813,7 +823,9 @@ dropped briefly and rejoin.
 
 The panel is a git checkout of this repository, so it can update itself the
 same way the SixM server does — on **Server settings**, the *Dashboard updates*
-card also shows a *dashboard update is available* notice in the sidebar.
+card. A new commit here raises the sidebar notice too (see
+[Automatic server updates](#automatic-server-updates) for how the one notice
+says which of the two updates is waiting).
 
 | | |
 |---|---|
