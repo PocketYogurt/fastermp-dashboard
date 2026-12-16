@@ -5536,6 +5536,10 @@ def dev_save(fields):
                 DEV["remote_sha"] = ""
                 DEV["behind"] = None
                 DEV["installed"] = []
+                # the last pull belonged to the repo/branch just replaced
+                DEV["last_result"] = ""
+                DEV["last_pull_at"] = 0
+                DEV["error"] = ""
                 shutil.rmtree(DEV_CLONE_DIR, ignore_errors=True)
             DEV["repo"] = repo
             DEV["branch"] = branch
