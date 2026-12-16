@@ -821,6 +821,9 @@ dropped briefly and rejoin.
 
 ## Dashboard updates
 
+<!-- the notice table above covers both update cards; see Automatic server
+     updates for which one the sidebar names. -->
+
 The panel is a git checkout of this repository, so it can update itself the
 same way the SixM server does — on **Server settings**, the *Dashboard updates*
 card. A new commit here raises the sidebar notice too (see
