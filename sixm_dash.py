@@ -4266,10 +4266,11 @@ def _run_update():
 #
 #   * the process that has to die for the new code to load cannot be the one
 #     that waits for it, so the restart is a small detached script;
-#   * the instance start scripts decide "already running" with `pgrep -f`, so
-#     the helper's command line must not contain the dashboard's own path (the
-#     trap in docs/instances.md) - it is started as `bash <helper>` and the
-#     paths live inside the file, not on the command line.
+#   * the start script decides "already running" with `pgrep -f` on this
+#     checkout's own paths, so the helper's command line must not contain the
+#     dashboard's path either - it is started as `bash <helper>` and the paths
+#     live inside the file, not on the command line (a command line that
+#     matched the guard would make the script think the panel had started).
 #
 # The outcome of the last update is kept in DATA_DIR/dashboard-update.json,
 # because the update restarts the process that would otherwise remember it.
@@ -4299,9 +4300,11 @@ _dash_log_lock = threading.Lock()
 def dash_start_script():
     """This instance's start script, or "".
 
-    SIXM_DASH_START wins. Then the instance root's own copy - the per-instance
-    script whose pgrep guards are scoped to that instance (docs/instances.md) -
-    and last the deploy/ one shipped in the repository.
+    SIXM_DASH_START wins. Then the instance root's own copy (a symlink to
+    deploy/dash-start.sh on a normal install, which is what cron runs), and
+    last the deploy/ one shipped in the repository. All three are the same
+    script; its pgrep guards are this checkout's own script paths, so it only
+    ever finds its own two processes when several instances share a host.
     """
     for path in (cfg("SIXM_DASH_START", ""),
                  os.path.join(APP, "dash-start.sh"),
