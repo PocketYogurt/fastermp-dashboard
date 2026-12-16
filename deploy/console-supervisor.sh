@@ -1,5 +1,5 @@
 #!/bin/bash
-# Keep exactly ONE long-lived `docker attach` on the SixM server's console.
+# Keep exactly ONE long-lived `docker attach` on the FasterMP server's console.
 #
 # WHY: the server reads console commands from stdin on a thread started once at
 # boot. When the attach's stdin reaches EOF that thread ends, the server sets its

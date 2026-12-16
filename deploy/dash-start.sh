@@ -40,7 +40,7 @@ SUP="$HERE/console-supervisor.sh"
 PY="${SIXM_PYTHON:-$(command -v python3 || echo /usr/bin/python3)}"
 
 # The guards are this instance's own script paths, never a bare file name: on a
-# host running two SixM instances, `pgrep -f sixm_dash\.py` matches the OTHER
+# host running two FasterMP instances, `pgrep -f sixm_dash\.py` matches the OTHER
 # instance's process and this one is silently never started.
 ere() {  # a literal path, escaped for pgrep -f (which takes an ERE)
   printf '%s' "$1" | sed 's/[][\\.^$*+?(){}|]/\\&/g'

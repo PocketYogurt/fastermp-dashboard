@@ -1,4 +1,4 @@
-# systemd units for the SixM dashboard - two small services.
+# systemd units for the FasterMP dashboard - two small services.
 #
 #   sudo cp deploy/sixm-dashboard.service deploy/sixm-console-supervisor.service \
 #            /etc/systemd/system/
@@ -18,7 +18,7 @@
 # /etc/systemd/system/sixm-console-supervisor.service
 # ---------------------------------------------------------------------------
 # [Unit]
-# Description=SixM console supervisor (one long-lived docker attach)
+# Description=FasterMP console supervisor (one long-lived docker attach)
 # After=network-online.target docker.service
 # Requires=docker.service
 #
@@ -36,7 +36,7 @@
 # /etc/systemd/system/sixm-dashboard.service   (this file)
 # ---------------------------------------------------------------------------
 [Unit]
-Description=SixM dashboard (status page + admin panel)
+Description=FasterMP dashboard (status page + admin panel)
 Documentation=https://github.com/USER/sixm-dashboard
 After=network-online.target docker.service
 Wants=network-online.target

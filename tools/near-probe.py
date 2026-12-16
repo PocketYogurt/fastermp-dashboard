@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ask every SixM server on this host for the listing it advertises.
+"""Ask every FasterMP server on this host for the listing it advertises.
 
 The server answers a UDP "sixm-near?1 *" with "sixm-near!1 {json}". That is
 the honest way to confirm that a name or description is live: it is the entry

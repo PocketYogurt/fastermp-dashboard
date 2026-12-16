@@ -1,8 +1,8 @@
-<h1 align="center">SixM Dashboard</h1>
+<h1 align="center">FasterMP Dashboard</h1>
 
 <p align="center">
   <b>A public status page and a browser admin panel for a
-  <a href="https://github.com/traidy2222/sixm">SixM</a> server.</b>
+  <a href="https://github.com/traidy2222/FasterMP">FasterMP</a> server.</b>
 </p>
 
 <p align="center">
@@ -24,9 +24,9 @@
   </a>
 </p>
 
-SixM is GTA VI multiplayer, by [traidy2222](https://github.com/traidy2222/sixm).
+FasterMP (previously FasterMP) is GTA VI multiplayer, by [traidy2222](https://github.com/traidy2222/FasterMP).
 This project is a **wrapper around it, not a replacement** — it bundles none of
-SixM's code. One Python file sits beside your existing server and gives it a
+FasterMP's code. One Python file sits beside your existing server and gives it a
 web front end: a page your players can look at, and a panel where you configure
 the server from a browser instead of a terminal.
 
@@ -35,8 +35,8 @@ behind it, with a read-only login printed on the page (see
 [Demo login](#demo-login)).
 
 ```
-   Browser ──► sixm-dashboard ──► SixM server
-              (this project)      (traidy2222/sixm, unmodified)
+   Browser ──► sixm-dashboard ──► FasterMP server
+              (this project)      (traidy2222/FasterMP, unmodified)
 ```
 
 ## Screenshots
@@ -137,14 +137,14 @@ and in the same order, starting at [Overview](#overview).
 ## Requirements
 
 * Python 3.8+ (standard library only — no pip install, no venv)
-* A SixM server running in Docker, named `sixm-server` by default
+* A FasterMP server running in Docker, named `sixm-server` by default
 * Linux (it reads `/proc` for the utilisation figures and uses a FIFO)
 * `docker` and `openssl` on `PATH`, and the dashboard run as a user that may use
   `docker`
 
 ## How it works
 
-SixM's server has **no HTTP interface**. Its only live interface is its console:
+FasterMP's server has **no HTTP interface**. Its only live interface is its console:
 it reads commands from stdin. So the dashboard needs a way to type into that
 console and read what comes back.
 
@@ -171,7 +171,7 @@ is put back, so a bad value cannot leave the server down. Everything else
 (`who`, time, weather, ambient, traffic, kick, announce) is a console command
 that takes effect immediately.
 
-Your SixM checkout is never modified, and neither is the upstream project: this
+Your FasterMP checkout is never modified, and neither is the upstream project: this
 project only reads and edits `server.toml`, reads the build number and the
 certificate, and runs your `update.sh` if you have one.
 
@@ -186,7 +186,7 @@ things follow, and both are deliberate:
   `StartedAt` changes, `players_now()` stops reporting that list, so a restart
   shows 0 players while the server is down. The next poll - a second or two
   after the console comes back - fills it in again.
-* **SixM's clients reconnect on their own.** So a restart usually looks like
+* **FasterMP's clients reconnect on their own.** So a restart usually looks like
   2 players -> 0 for a couple of seconds -> the same 2 players back. That is the
   game reconnecting, not a stale list: the server logs `#1 <name> in` again and
   the client reports `ev=back how=link away_s=2`. A player who does not reconnect
@@ -199,13 +199,13 @@ console reader returns at the first timestamped line after a command - without
 
 ## Install
 
-**1. Have a SixM server running.** Follow
-[traidy2222/sixm](https://github.com/traidy2222/sixm) — the usual layout is a
+**1. Have a FasterMP server running.** Follow
+[traidy2222/sixm](https://github.com/traidy2222/FasterMP) — the usual layout is a
 clone at `/home/sixm/src` with the container `sixm-server` running from
 `apps/sixm-server/docker/`:
 
 ```bash
-git clone https://github.com/traidy2222/sixm /home/sixm/src
+git clone https://github.com/traidy2222/FasterMP /home/sixm/src
 cd /home/sixm/src/apps/sixm-server/docker
 docker compose up -d --build
 ```
@@ -231,7 +231,7 @@ units in `deploy/`.
 
 Its "already running" guards are this checkout's **own script paths**
 (`/…/dash/sixm_dash.py`), not bare file names. That matters on a host with two
-SixM servers: a guard of `pgrep -f sixm_dash\.py` matches the *other*
+FasterMP servers: a guard of `pgrep -f sixm_dash\.py` matches the *other*
 instance's process, so this instance's panel is silently never started — and the
 same guard is what a dashboard update re-runs, so the update would leave the
 panel down.
@@ -283,7 +283,7 @@ or as environment variables, which win over the file.
 | `SIXM_ADMIN_PASSWORD` | — | **required** — admin panel password |
 | `SIXM_APP_DIR` | `/home/sixm` | where `console.in` / `console.out` live |
 | `SIXM_CONTAINER` | `sixm-server` | the server's docker container |
-| `SIXM_SRC_DIR` | `$SIXM_APP_DIR/src` | the SixM checkout |
+| `SIXM_SRC_DIR` | `$SIXM_APP_DIR/src` | the FasterMP checkout |
 | `SIXM_SERVER_TOML` | `$SIXM_SRC_DIR/apps/sixm-server/docker/data/server.toml` | the file the panel edits |
 | `SIXM_CERT_FILE` | `sixm-server.cert` beside `server.toml` | certificate to fingerprint |
 | `SIXM_BUILD_FILE` | `$SIXM_SRC_DIR/crates/larp-net/src/lib.rs` | where the build number lives |
@@ -410,7 +410,7 @@ Everything about the people who join is on one tab: who is connected now (with
 how long they have been on), announce, kick and ban, the ban list, who the
 whitelist turned away, and the history below.
 
-What the list does across a restart - it empties until the next poll, and SixM's
+What the list does across a restart - it empties until the next poll, and FasterMP's
 clients reconnect by themselves - is in
 [How it works](#what-the-player-list-means-across-a-restart).
 
@@ -423,9 +423,9 @@ values come from `bans`, `whitelist` and `whitelist refused` on the console
 * **Turned away lately** — recent whitelist refusals with an **Invite** button
   (`whitelist add r<number>`).
 
-Bans and invitations are SixM's own files; this tab reads and changes them
-through SixM's commands, never by editing the files. Who needs an invitation is
-decided by **who can join** on Server settings — SixM's own three modes
+Bans and invitations are FasterMP's own files; this tab reads and changes them
+through FasterMP's commands, never by editing the files. Who needs an invitation is
+decided by **who can join** on Server settings — FasterMP's own three modes
 (`home`, `friends`, `everyone`).
 
 ### How long each player has been on
@@ -462,7 +462,7 @@ Below the live list: every player the panel has seen.
 * **A note** per player, saved on the button.
 
 Kept in `data/players.db` (sqlite, standard library) - the dashboard's own file,
-separate from anything SixM writes. The poller records it: a player who appears
+separate from anything FasterMP writes. The poller records it: a player who appears
 opens a visit, one who goes closes theirs. Deleting the file resets the history.
 
 ### Staff tools: private messages and warnings
@@ -522,7 +522,7 @@ dashboard always holds, never a second one.
 * **Filter** shows only lines containing the text; **hide stats** drops the
   `[stats] STATS` lines the stats resource streams while anyone is connected -
   they are most of the volume.
-* **The command box** types a line into the console: anything SixM takes in its
+* **The command box** types a line into the console: anything FasterMP takes in its
   own window (`help` lists them). Up and Down recall what you sent (kept in the
   browser). Every command is written to the activity log on the Overview.
 * **Search the log** greps the whole console file, not just the window on
@@ -531,7 +531,7 @@ dashboard always holds, never a second one.
 
 ### Console commands it uses
 
-From `help` on the SixM console, plus the ones it does not list:
+From `help` on the FasterMP console, plus the ones it does not list:
 
 ```
 who [home|private|everyone]   restart [now|cancel]   players   invite   world
@@ -545,7 +545,7 @@ survive a restart. `ambient off` overrides both.
 
 ### Machine-readable status (build 192+)
 
-SixM 192 answers two commands with one line of JSON instead of text:
+FasterMP 192 answers two commands with one line of JSON instead of text:
 
 ```
 players --json     {"sixm_status":1,"players":[{"id":7,"name":"Ann","key":"ab12cd34"}]}
@@ -611,7 +611,7 @@ the server the way the *Server details* card does:
 * The **Client builds** card also shows the installed build, so the rule and the
   number it applies to are in one place.
 * With `same_build` on, a player on the old build sees the server's refusal in
-  the console (`refused: This server runs SixM build 193, yours is build 192…`);
+  the console (`refused: This server runs FasterMP build 193, yours is build 192…`);
   the game then changes build and rejoins by itself.
 * `min_build` and `old_builds` are not editable from the panel — they only
   matter with **Only this build** off, and the card says so; edit them in the
@@ -637,7 +637,7 @@ releases — newest first, each `build N — p11.NNN (date)` — plus
   updates. `update.sh --version p11.196` / `--version latest` does the same from
   a shell.
 * **Pinned, nothing moves on its own.** The automatic updates return `pinned`
-  and record that in *Last server update attempt*; the *SixM server updates* card
+  and record that in *Last server update attempt*; the *FasterMP server updates* card
   reads `pinned to build 191 (p11.196)` and the sidebar notice stays hidden,
   instead of offering an update that would undo the pin.
 * Switching checks out the tag detached, so the pin also survives a dashboard
@@ -652,12 +652,12 @@ releases — newest first, each `build N — p11.NNN (date)` — plus
 
 ### Automatic server updates
 
-This updates the **SixM game server**, not the dashboard - the two are separate
+This updates the **FasterMP game server**, not the dashboard - the two are separate
 on purpose and the cards say so:
 
 | Card on Server settings | What it updates | Restarts |
 |---|---|---|
-| **SixM server updates** | the game server (`update.sh`) | the container, 2-3 min |
+| **FasterMP server updates** | the game server (`update.sh`) | the container, 2-3 min |
 | **Dashboard updates** | this panel only (its own git checkout) | the panel, ~2 s |
 | **Automatic server updates** | the game server, on a schedule | the container, 2-3 min |
 
@@ -666,9 +666,9 @@ When upstream has something new, a notice appears in the sidebar. There is
 
 | what is waiting | the notice reads | the click lands on |
 |---|---|---|
-| a game server build | *A SixM server update is available* | the **SixM server updates** card |
-| a dashboard commit | *A SixM Dashboard update is available* | the **Dashboard updates** card |
-| both | *SixM server and dashboard updates are available*, with both pairs of versions in the line under it | the **SixM server updates** card (the two cards are side by side, so the other is in view too) |
+| a game server build | *A FasterMP server update is available* | the **FasterMP server updates** card |
+| a dashboard commit | *A FasterMP Dashboard update is available* | the **Dashboard updates** card |
+| both | *FasterMP server and dashboard updates are available*, with both pairs of versions in the line under it | the **FasterMP server updates** card (the two cards are side by side, so the other is in view too) |
 
 Nothing is waiting → the notice is hidden, and so it is while a server pin is
 set or while the dashboard checkout has uncommitted changes (in both cases
@@ -715,13 +715,13 @@ starts. There is no second code path.
 * A scheduled run is logged in the same output box as a manual one.
 
 The server's own restart message tells players the game reconnects by itself, so
-a scheduled update at 04:00 is a normal SixM restart — players who are on are
+a scheduled update at 04:00 is a normal FasterMP restart — players who are on are
 dropped briefly and rejoin.
 
 ### Dashboard updates
 
 The panel is a git checkout of this repository, so it can update itself the
-same way the SixM server does — on **Server settings**, the *Dashboard updates*
+same way the FasterMP server does — on **Server settings**, the *Dashboard updates*
 card. A new commit here raises the sidebar notice too (see
 [Automatic server updates](#automatic-server-updates) for how the one notice
 says which of the two updates is waiting).
@@ -814,7 +814,7 @@ gives each one a switch.
 | **Row** | name, version, description, memory and generation while running |
 | **Search** | narrows the list as you type — each term must match the name, the description or the version (space-separated terms all have to match) |
 
-`autostart = true` (the default when the line is absent) is what makes SixM load
+`autostart = true` (the default when the line is absent) is what makes FasterMP load
 a resource at boot; `autostart = false` keeps it off. The dashboard edits only
 that one line — the rest of `resource.toml`, comments included, is left alone.
 
@@ -824,7 +824,7 @@ that one line — the rest of `resource.toml`, comments included, is left alone.
   status and the immediate start/stop are unavailable, but the switch still
   edits `autostart`.
 * A FiveM-style resource (`fxmanifest.lua`, no `resource.toml`) is listed but has
-  no switch — SixM's `autostart` does not exist for it.
+  no switch — FasterMP's `autostart` does not exist for it.
 
 Stopping a resource that other things depend on is up to you: stopping `chat`
 takes the chat box away, stopping `voice` the proximity voice.
@@ -1168,7 +1168,7 @@ data/ (not in git)                the panel's own files: settings.json, activity
 
 ## Credits
 
-* **SixM** — [traidy2222/sixm](https://github.com/traidy2222/sixm). This project
+* **FasterMP** — [traidy2222/sixm](https://github.com/traidy2222/FasterMP). This project
   is a wrapper around it and bundles none of its code.
-* The console and FIFO approach exists because of how SixM's console works; see
+* The console and FIFO approach exists because of how FasterMP's console works; see
   `deploy/console-supervisor.sh` for the reasoning in full.
