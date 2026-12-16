@@ -3638,6 +3638,15 @@ def restore_snapshot(snap_id):
     if not safe_ok:
         return False, "", "could not take a safety snapshot: %s" % safe_err
     restored = 0
+    # copytree/copy2 run as root: without this the restored files belong to
+    # root and the server (uid 10001) can no longer write resources/ or
+    # data/db. The owner comes from the live server.toml, which the server
+    # itself wrote.
+    try:
+        st = os.stat(os.path.join(SERVER_DATA, "server.toml"))
+        want_owner = (st.st_uid, st.st_gid)
+    except OSError:
+        want_owner = (10001, 10001)
     try:
         for root in man.get("roots") or []:
             target = os.path.join(SERVER_DATA, root)
@@ -3658,6 +3667,8 @@ def restore_snapshot(snap_id):
     except Exception as exc:
         return False, "", ("restore failed part way (%s) - the safety snapshot "
                            "%s has what was there" % (exc, safe_msg))
+    subprocess.run(["chown", "-R", "%d:%d" % want_owner, SERVER_DATA],
+                   capture_output=True, timeout=300)
     return True, ("%d roots restored from %s; the state before is saved as "
                   "snapshot %s" % (restored, snap_id, safe_msg)), ""
 
