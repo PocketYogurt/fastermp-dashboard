@@ -6122,55 +6122,72 @@ def route_prepared(route_id):
 def route_prepare(route=None):
     """Do the pre-upgrade work a major release asks for.
 
-    Stops the server, runs each stage_*.py with the resources folder and a new
-    backup folder beside the data, then moves the legacy folders out of
-    resources/ so the new build cannot load them. Returns (ok, message, log).
+    Stops the server, runs each stage_*.py - taken from the TARGET commit,
+    because the checkout is still the old build and does not have the script -
+    with the resources folder and a new backup folder beside the data, then
+    moves the legacy folders out of resources/ so the new build cannot load
+    them. On any failure the server is started again.
     """
     route = route or upgrade_route()
     log = []
-    if not route.get("scripts"):
+    scripts = route.get("scripts") or []
+    if not scripts:
         return True, "nothing to prepare", log
-    scripts = route["scripts"]
-    names = [n for n in STAGE_SCRIPTS if n in route.get("dropped", [])]
+    target = route.get("target") or ""
+    names = [n for n in STAGE_SCRIPTS if n in (route.get("dropped") or [])]
     stamp = time.strftime("%Y%m%d-%H%M%S")
     backup = os.path.join(os.path.dirname(SERVER_DATA), "legacy.backup-" + stamp)
-    try:
-        os.makedirs(backup, exist_ok=True)
-    except OSError as exc:
-        return False, "could not make the backup folder %s: %s" % (backup, exc), log
-
+    if os.path.exists(backup):
+        backup += "-2"            # the script refuses an existing destination
     was_running = container_info()["running"]
+
+    def fail(msg):
+        if was_running:
+            ok, said, err = server_start()
+            log.append("server: %s" % (said if ok else err))
+        return False, msg, log
+
     if was_running:
-        ok, msg, err = server_stop()
-        log.append("server: %s" % (msg if ok else err))
+        ok, said, err = server_stop()
+        log.append("server: %s" % (said if ok else err))
         if not ok:
             return False, "could not stop the server: %s" % err, log
     else:
         log.append("server: already stopped")
 
+    stage_dir = os.path.join(DATA_DIR, "stage")
     for path in scripts:
-        script = os.path.join(SRC_DIR, path)
-        if not os.path.isfile(script):
-            return False, "no %s in the checkout" % path, log
+        body = _route_text(target, path)
+        if not body:
+            return fail("no %s at %s" % (path, target or "the target commit"))
+        try:
+            os.makedirs(stage_dir, exist_ok=True)
+            script = os.path.join(stage_dir, path.rsplit("/", 1)[-1])
+            with open(script, "w", encoding="utf-8") as fh:
+                fh.write(body)
+        except OSError as exc:
+            return fail("could not write %s: %s" % (path, exc))
         args = [sys.executable, script, os.path.join(SERVER_DATA, "resources"),
                 backup]
         for name in names:
             store = os.path.join(SERVER_DATA, "resources", name, "store.json")
             if not os.path.isfile(store):
                 args += ["--empty", name]
-                log.append("%s has no store.json - passed --empty %s" % (name, name))
+                log.append("%s has no store.json - passed --empty %s"
+                           % (name, name))
         try:
             done = subprocess.run(args, capture_output=True, text=True,
                                   timeout=600)
         except Exception as exc:
-            return False, "%s could not run: %s" % (path, exc), log
+            return fail("%s could not run: %s" % (path, exc))
         for line in (done.stdout or "").splitlines():
             log.append("%s: %s" % (path.rsplit("/", 1)[-1], line.strip()))
         if done.returncode != 0:
-            (done.stderr or "").splitlines()[-3:]
-            log += [l for l in (done.stderr or "").splitlines()[-3:]]
-            return False, "%s exited %d" % (path, done.returncode), log
-        log.append("%s: staged into %s" % (path.rsplit("/", 1)[-1], backup))
+            for line in (done.stderr or "").splitlines()[-3:]:
+                log.append(line.strip())
+            return fail("%s exited %d" % (path, done.returncode))
+        log.append("%s: staged the old stores into %s"
+                   % (path.rsplit("/", 1)[-1], backup))
 
     for name in names:
         src = os.path.join(SERVER_DATA, "resources", name)
@@ -6178,13 +6195,29 @@ def route_prepare(route=None):
             continue
         try:
             shutil.move(src, os.path.join(backup, "resources-" + name))
-            log.append("moved resources/%s out to %s" % (name, backup))
+            log.append("moved resources/%s out of the way to %s"
+                       % (name, backup))
         except OSError as exc:
-            return False, "could not move resources/%s aside: %s" % (name, exc), log
+            return fail("could not move resources/%s aside: %s" % (name, exc))
+
+    # what the script and the moves wrote belongs to root: hand it back
+    try:
+        st_own = os.stat(os.path.join(SERVER_DATA, "server.toml"))
+        owner = (st_own.st_uid, st_own.st_gid)
+    except OSError:
+        owner = (10001, 10001)
+    subprocess.run(["chown", "-R", "%d:%d" % owner, backup],
+                   capture_output=True, timeout=120)
+    online_dir = os.path.join(SERVER_DATA, "resources", "online")
+    if os.path.isdir(online_dir):
+        subprocess.run(["chown", "-R", "%d:%d" % owner, online_dir],
+                       capture_output=True, timeout=120)
 
     if was_running:
-        ok, msg, err = server_start()
-        log.append("server: %s" % (msg if ok else err))
+        ok, said, err = server_start()
+        log.append("server: %s" % (said if ok else err))
+        if not ok:
+            return False, "prepared, but the server did not start: %s" % err, log
     st = _upgrade_state()
     st["prepared"] = route["id"]
     st["prepared_at"] = int(time.time())
