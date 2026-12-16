@@ -23,21 +23,35 @@ the server from a browser instead of a terminal.
 <details>
 <summary>Show all screenshots</summary>
 
-| Admin panel | Branding |
+The tabs, in the order they appear in the panel:
+
+| Overview | Players |
 |---|---|
-| ![Admin overview](docs/screenshots/admin-overview.png) | ![Branding](docs/screenshots/admin-branding.png) |
+| ![Overview](docs/screenshots/admin-overview.png) | ![Players](docs/screenshots/admin-players.png) |
+
+| Chat | Console |
+|---|---|
+| ![Chat](docs/screenshots/admin-chat.png) | ![Console](docs/screenshots/admin-console.png) |
 
 | Server settings | World |
 |---|---|
 | ![Server settings](docs/screenshots/admin-settings.png) | ![World](docs/screenshots/admin-world.png) |
 
-| Updates | Admin panel on a phone |
+| Resources | Files |
 |---|---|
-| ![Updates](docs/screenshots/admin-updates.png) | ![Admin panel on a phone](docs/screenshots/admin-phone.png) |
+| ![Resources](docs/screenshots/admin-resources.png) | ![Files](docs/screenshots/admin-files.png) |
 
-| Public page on a phone | Sign in |
+| Branding | Admins |
 |---|---|
-| ![Public page on a phone](docs/screenshots/public-phone.png) | ![Sign in](docs/screenshots/login.png) |
+| ![Branding](docs/screenshots/admin-branding.png) | ![Admins](docs/screenshots/admin-admins.png) |
+
+| Users | Sign in |
+|---|---|
+| ![Users](docs/screenshots/admin-users.png) | ![Sign in](docs/screenshots/login.png) |
+
+| Admin panel on a phone | Public page on a phone |
+|---|---|
+| ![Admin panel on a phone](docs/screenshots/admin-phone.png) | ![Public page on a phone](docs/screenshots/public-phone.png) |
 
 </details>
 
@@ -96,27 +110,8 @@ the server from a browser instead of a terminal.
 Everything is live: the panel polls the server and the public page polls the
 panel, so both stay in step without a reload.
 
-### What the player list means across a restart
-
-The dashboard has no push channel from the server - it asks the console for
-`players` every few seconds (and `who`, `world`, `invite` every 30 s). Two
-things follow, and both are deliberate:
-
-* **A restart empties the list, it does not carry it over.** The names in a
-  reply belong to the container run that answered. As soon as the container
-  `StartedAt` changes, `players_now()` stops reporting that list, so a restart
-  shows 0 players while the server is down. The next poll - a second or two
-  after the console comes back - fills it in again.
-* **SixM's clients reconnect on their own.** So a restart usually looks like
-  2 players -> 0 for a couple of seconds -> the same 2 players back. That is the
-  game reconnecting, not a stale list: the server logs `#1 <name> in` again and
-  the client reports `ev=back how=link away_s=2`. A player who does not reconnect
-  simply never comes back in the list.
-
-Each console ask names the answer it wants (`want="players:"` etc.). The server
-streams `[stats] STATS` lines continuously while anyone is connected, and the
-console reader returns at the first timestamped line after a command - without
-`want` a poll could read a stats line as its answer and briefly report 0 players.
+Each of those tabs has a section of its own further down, named after the tab
+and in the same order, starting at [Overview](#overview).
 
 ## Requirements
 
@@ -158,6 +153,28 @@ that takes effect immediately.
 Your SixM checkout is never modified, and neither is the upstream project: this
 project only reads and edits `server.toml`, reads the build number and the
 certificate, and runs your `update.sh` if you have one.
+
+### What the player list means across a restart
+
+The dashboard has no push channel from the server - it asks the console for
+`players` every few seconds (and `who`, `world`, `invite` every 30 s). Two
+things follow, and both are deliberate:
+
+* **A restart empties the list, it does not carry it over.** The names in a
+  reply belong to the container run that answered. As soon as the container
+  `StartedAt` changes, `players_now()` stops reporting that list, so a restart
+  shows 0 players while the server is down. The next poll - a second or two
+  after the console comes back - fills it in again.
+* **SixM's clients reconnect on their own.** So a restart usually looks like
+  2 players -> 0 for a couple of seconds -> the same 2 players back. That is the
+  game reconnecting, not a stale list: the server logs `#1 <name> in` again and
+  the client reports `ev=back how=link away_s=2`. A player who does not reconnect
+  simply never comes back in the list.
+
+Each console ask names the answer it wants (`want="players:"` etc.). The server
+streams `[stats] STATS` lines continuously while anyone is connected, and the
+console reader returns at the first timestamped line after a command - without
+`want` a poll could read a stats line as its answer and briefly report 0 players.
 
 ## Install
 
@@ -313,57 +330,185 @@ Then, for everyone:
   real rate limiting — if the panel is on the public internet, put a proxy in
   front of it that has some.
 
-## On a phone
+## Overview
 
-Under 900 px the sidebar is a **slide-in drawer** rather than a strip across the
-top: a menu button in the header opens it, and tapping a tab, tapping outside
-it or Escape closes it. The drawer scrolls on its own if the list is long, and
-the page behind it does not scroll while it is open. Above 900 px the sidebar is
-the usual fixed column.
+Everything at a glance: five metric cards (players on of the slot limit, the
+host's CPU, memory and storage, and the game container's own CPU and memory),
+then the controls for the server itself, and a log of what the panel has done.
 
-The public page and the sign-in page are single-column at that width already.
+### Start and stop the server
 
-## Endpoints
+The Overview has **Start server** and **Stop server** beside the **Restart**
+button.
 
-| | | |
-|---|---|---|
-| `GET /` | public | the status page |
-| `GET /api/status` | public | the same data as JSON |
-| `GET /logo` | public | the uploaded logo |
-| `GET /health` | public | `{"ok": true}` |
-| `GET`/`POST /admin/login` | public | sign-in form |
-| `GET /admin/logout` | public | clears the session, back to `/` |
-| `GET /admin` | login | the admin panel |
-| `POST /api/admin/action` | login | `{"action": "...", "args": [...]}` |
-| `GET /api/admin/config` | login | progress of a background settings save |
-| `GET`/`POST /api/admin/branding` | login / admin | logo, community name, links, demo login |
-| `GET /api/admin/host` | login | CPU, memory, storage, container usage |
-| `GET`/`POST /api/admin/update` | login / admin | upstream version check, run the update |
-| `GET`/`POST /api/admin/autoupdate` | login / admin | the update schedule (`mode` = `schedule` or `interval`, `interval_hours`) |
-| `GET`/`POST /api/admin/dashboard` | login / admin | this panel's own update: status, `{"op": "check"|"update"}` |
-| `GET /api/admin/dashboard/log` | login | log of the dashboard update |
-| `GET`/`POST /api/admin/versions` | login / admin | installed build, the release list and the pin; POST `{tag}` pins and rebuilds |
-| `GET /api/admin/chat?since=` | login | the game's chat (`since` = last seq seen) |
-| `GET /api/admin/console?since=` | login | console output (tail; `since` = line number) |
-| `POST /api/admin/console` | admin | `{"command": "..."}` — type into the console |
-| `GET /api/admin/console/search?q=` | login | search the whole console log file |
-| `GET /api/admin/moderation` | login | bans, whitelist, invitations, refusals |
-| `GET`/`POST /api/admin/restarts` | login / admin | the daily restart schedule |
-| `GET /api/admin/history?q=` | login | known players, playtime, notes |
-| `GET`/`POST /api/admin/users` | admin | accounts and roles |
-| `GET /api/admin/history/visits?key=` | login | one player's visits |
-| `GET`/`POST /api/admin/watchdog` | login / admin | the hang watchdog |
-| `GET`/`POST /api/admin/backups` | admin | snapshots: create, verify, restore, delete, schedule |
-| `GET`/`POST /api/admin/appearance` | login / admin | accent colour, text size, typeface |
-| `POST /api/admin/history` | moderator | save a player note |
-| `GET /api/admin/activity?limit=` | login | the last actions the panel ran |
-| `GET`/`POST /api/admin/resources` | login / admin | list resources, turn one on or off |
-| `GET /api/admin/files?path=` | admin | list a folder of the server's data folder |
-| `GET /api/admin/files/read?path=` | admin | one text file from it (.key never) |
-| `GET /api/admin/update/log` | login | log of the running update |
-| `GET`/`POST /api/admin/dev` | admin | resource repository: state, `{"op": "pull"|"check"|"branches"}` or the settings — only with `SIXM_DEV=yes` (404 otherwise) |
+**Restart** is one button, and it picks the right restart for the moment: with
+players connected it sends `restart`, which warns them in game and gives them 30
+seconds (their game reconnects by itself); with nobody on it sends `restart now`,
+which skips a warning there is nobody to see. The reply in the *Last action*
+card says which one ran.
 
-## Console commands it uses
+**Start server** and **Stop server** drive the container (`docker start` /
+`docker stop -t 15`): stop is a clean SIGTERM with the 15 second grace, and the
+console supervisor waits and re-attaches by itself when it comes back. Nothing
+is lost - `server.toml` and the rest live in the volume.
+
+### Watchdog
+
+The console is the server's only interface, so a server that stops answering it
+is wedged as far as this panel can tell. The watchdog watches the age of the last
+console reply and, with it switched on, restarts the container when that has
+been silent for longer than the threshold (90 s by default).
+
+* At most **three restarts an hour**, then it stops trying and says so - a
+  genuinely broken server is not restarted in a loop. An hour later it may try
+  again.
+* While the panel itself is starting up the console has not answered yet, so it
+  waits one full threshold before counting that as silence.
+* A stopped container is not the watchdog's business: it only restarts one that
+  is running.
+* Every restart is written to the last-actions log.
+
+### Last actions
+
+Every action the panel runs - restart, who-can-join, kick, announce, a settings
+save, an update - is recorded on the server with the time, the arguments,
+whether it worked and what the console answered. The Overview card shows the
+newest 15; click one open for the full reply.
+
+It lives in `data/activity.json` (last 40 entries), so it is still there after
+reloading the page or restarting the dashboard. Before, the card was only ever
+filled by the browser tab's own JavaScript, so any reload emptied it.
+
+A settings save is recorded when it *finishes* (it runs in the background), so
+the entry carries the final result rather than "writing…". A scheduled update is
+recorded as `automatic update`.
+
+## Players
+
+Everything about the people who join is on one tab: who is connected now (with
+how long they have been on), announce, kick and ban, the ban list, who the
+whitelist turned away, and the history below.
+
+What the list does across a restart - it empties until the next poll, and SixM's
+clients reconnect by themselves - is in
+[How it works](#what-the-player-list-means-across-a-restart).
+
+**Bans and refusals** come from the moderation resource's own commands. The
+values come from `bans`, `whitelist` and `whitelist refused` on the console
+(cached a few seconds; refreshed at once after a change):
+
+* **Bans** — number, name, date, who banned them and the reason, with **Unban**
+  on each. A ban is for the player's key; the reason is shown to them.
+* **Turned away lately** — recent whitelist refusals with an **Invite** button
+  (`whitelist add r<number>`).
+
+Bans and invitations are SixM's own files; this tab reads and changes them
+through SixM's commands, never by editing the files. Who needs an invitation is
+decided by **who can join** on Server settings — SixM's own three modes
+(`home`, `friends`, `everyone`).
+
+### How long each player has been on
+
+The player list shows a session time per player ("connected 1h 23m"), on the
+admin Players tab and on the public page. It comes from the server's own join
+line in the console log:
+
+```
+23:52:24 192.0.2.10:54062: #16 Mythic (d5b05b66) in; 4 players build=191
+```
+
+The newest such line for a player's key is the start of their current session, so
+a reconnect starts a fresh one (a dropped link that comes back prints the line
+again). The entry is looked up in the log the first time a player is seen and
+dropped once they are gone from the player list — nothing is written to disk.
+
+The log line carries a time of day and no date, so the date is inferred: today
+at that time, or yesterday when that would be in the future. The container start
+bounds it — a session cannot predate the container, so a player who has somehow
+been on for more than a day reads as connected since the last start.
+
+`GET /api/status` carries `since` (epoch) and `connected_s` (seconds) on each
+player entry, or `null` when the log has no join line for them.
+
+### Player history
+
+Below the live list: every player the panel has seen.
+
+* **Visits** — one row per session (start, how long, `still on` while open).
+* **Playtime** — the total across visits, counted to the last time the player
+  was seen on the poll (every 5 s).
+* **Last seen** and a search box over name or key.
+* **A note** per player, saved on the button.
+
+Kept in `data/players.db` (sqlite, standard library) - the dashboard's own file,
+separate from anything SixM writes. The poller records it: a player who appears
+opens a visit, one who goes closes theirs. Deleting the file resets the history.
+
+### Staff tools: private messages and warnings
+
+With the `stafftools` resource running (this repo ships it; install it into the
+server's `resources/` folder and `start stafftools`), each connected player gets
+a **Message** and a **Warn** button on the Players tab:
+
+* **Message** sends a private notice only that player sees (`Staff: ...`).
+* **Warn** sends a private warning (`Warning: ...`) and logs it.
+
+Both send the player's number **and** their short key to the console command, so
+a reconnect that reuses a number cannot deliver the message to somebody else -
+the resource answers `that player has changed` and the panel shows it. The
+commands are console-only (`staffnotice`, `staffwarn`, `staffstatus`); a player's
+own client can never choose who is told off.
+
+The same resource adds a **Staff** page to the in-game F3 menu with an *Ask staff
+for help* row; pressing it prints `[staff] #7 Name asked for help` on the console,
+which the Console tab shows.
+
+## Chat
+
+The Chat tab shows what players are saying. There is no chat API to ask, so the
+dashboard reads it the same way it does everything else - from the console log:
+the chat resource prints every line it carries, and a tail picks those lines out.
+
+```
+22:30:20 [chat] alinolein: gleich da                say (everyone)
+22:30:20 [chat] * alice waves                       /me
+22:30:20 [chat] alice (near, 2 heard): psst         /l, within 40 m
+22:30:20 [chat] server: restarting in 30 seconds    /say
+```
+
+* **Whispers (`/w`) never appear.** The game does not print them - upstream's
+  own comment: *"Whispers are not logged: they are between the two."* Nothing
+  the dashboard can do makes them visible, and that is the right default.
+* On start the tail scrolls back through the log until it has the last 500
+  messages, so the tab opens with the recent conversation; after that it reads
+  what is appended while it runs (one read a second).
+* Messages are kept **in memory only** - nothing is written to disk, and a
+  restart of the dashboard rebuilds the list from the log again.
+* The log line only carries a time of day, so the date shown is inferred: today
+  at that time, or yesterday if that would be in the future.
+* The list is read-only. Use *Announce* on the Players tab, or `/say` from the
+  server console, to speak.
+
+## Console
+
+The Console tab is the server's own output, live. It reads the same log the
+chat tail does (`console.out`), keeps the newest 3000 lines in memory, and
+polls once a second while the tab is open - the same `docker attach` the
+dashboard always holds, never a second one.
+
+* **Pause / Resume** stops the view refreshing; **Clear** empties what is shown
+  (the buffer keeps filling).
+* **Filter** shows only lines containing the text; **hide stats** drops the
+  `[stats] STATS` lines the stats resource streams while anyone is connected -
+  they are most of the volume.
+* **The command box** types a line into the console: anything SixM takes in its
+  own window (`help` lists them). Up and Down recall what you sent (kept in the
+  browser). Every command is written to the activity log on the Overview.
+* **Search the log** greps the whole console file, not just the window on
+  screen: newest first, up to 200 matches, reading backwards so it stays fast
+  on a log that grows tens of MB a day.
+
+### Console commands it uses
 
 From `help` on the SixM console, plus the ones it does not list:
 
@@ -395,366 +540,15 @@ are read from each `resource.toml` on disk instead, and `generation` is shown
 only when the text reply supplied it. Names are treated as display text and
 short keys as hints, as the docs say.
 
-## Last actions
-
-Every action the panel runs - restart, who-can-join, kick, announce, a settings
-save, an update - is recorded on the server with the time, the arguments,
-whether it worked and what the console answered. The Overview card shows the
-newest 15; click one open for the full reply.
-
-It lives in `data/activity.json` (last 40 entries), so it is still there after
-reloading the page or restarting the dashboard. Before, the card was only ever
-filled by the browser tab's own JavaScript, so any reload emptied it.
-
-A settings save is recorded when it *finishes* (it runs in the background), so
-the entry carries the final result rather than "writing…". A scheduled update is
-recorded as `automatic update`.
-
-## How long each player has been on
-
-The player list shows a session time per player ("connected 1h 23m"), on the
-admin Players tab and on the public page. It comes from the server's own join
-line in the console log:
-
-```
-23:52:24 192.0.2.10:54062: #16 Mythic (d5b05b66) in; 4 players build=191
-```
-
-The newest such line for a player's key is the start of their current session, so
-a reconnect starts a fresh one (a dropped link that comes back prints the line
-again). The entry is looked up in the log the first time a player is seen and
-dropped once they are gone from the player list — nothing is written to disk.
-
-The log line carries a time of day and no date, so the date is inferred: today
-at that time, or yesterday when that would be in the future. The container start
-bounds it — a session cannot predate the container, so a player who has somehow
-been on for more than a day reads as connected since the last start.
-
-`GET /api/status` carries `since` (epoch) and `connected_s` (seconds) on each
-player entry, or `null` when the log has no join line for them.
-
-## Resources
-
-The Resources tab lists everything in the server's `resources` folder and
-gives each one a switch.
-
-| | |
-|---|---|
-| **Status** | `running` / `stopped`, from the console's `resources` command (asked every 30 s and straight after a change) |
-| **Switch** | writes `autostart` in that resource's `resource.toml` **and** sends `start <name>` / `stop <name>` to the console, so the change is immediate and survives a restart |
-| **Row** | name, version, description, memory and generation while running |
-| **Search** | narrows the list as you type — each term must match the name, the description or the version (space-separated terms all have to match) |
-
-`autostart = true` (the default when the line is absent) is what makes SixM load
-a resource at boot; `autostart = false` keeps it off. The dashboard edits only
-that one line — the rest of `resource.toml`, comments included, is left alone.
-
-* Turn a resource **off** and it is stopped now *and* left out of the next boot.
-* Turn it **on** and it starts now *and* loads at boot from then on.
-* With the server down the tab still lists what is on disk and says so — live
-  status and the immediate start/stop are unavailable, but the switch still
-  edits `autostart`.
-* A FiveM-style resource (`fxmanifest.lua`, no `resource.toml`) is listed but has
-  no switch — SixM's `autostart` does not exist for it.
-
-Stopping a resource that other things depend on is up to you: stopping `chat`
-takes the chat box away, stopping `voice` the proximity voice.
-
-**Refresh** (beside the search box) sends the console's `refresh` — the server
-re-reads its resources folder — then asks for the list again, so a resource
-that was put there outside the panel (or deleted) shows up with its live
-status. It is `POST /api/admin/resources` with `{"op": "refresh"}`. With the
-server down it only re-reads the inventory on disk.
-
-## Developers: pull resources from a git repository
-
-For resource development: point the panel at a git repository, pick a branch,
-and a **Pull** copies the resource folders out of it into the server's
-`resources` folder. Push to the repository, press Pull — nothing to upload by
-hand. Off unless the instance asks for it:
-
-```bash
-SIXM_DEV=yes        # in the .env. Absent / no: the Developers tab does not exist
-```
-
-The tab is **admin only** (it reads and writes a git checkout), and without the
-flag the endpoints answer 404 and the tab is not in the served page at all.
-
-| field | what it is |
-|---|---|
-| **Repository** | `https://…` (or `git@…`). A clone of it lives in `<data dir>/dev-src` |
-| **Branch** | the branch to follow; blank means the repository's own default. **List branches** asks the remote |
-| **Folder** | where the resource folders are inside the repo; blank means the repository root |
-| **Token** | optional, for a private repository. Stored in `dev.json` (0600) and never sent back to the page — the box says one is saved. **Forget token** removes it |
-
-A folder counts as a resource when it has a `resource.toml` (or a
-`fxmanifest.lua` / `__resource.lua`) inside it — the same rule the Resources
-tab uses.
-
-**Pull** does the whole cycle: fetch, check out the branch (a hard reset to the
-remote — the repository is the source of truth), copy every resource folder
-over the one in `resources/`, then tell the server to re-read the folder and
-restart the resources it actually changed. A resource whose `resource.toml`
-says `autostart = false` is **left off** unless it was already running — a
-template folder is not loaded just because it was pulled
-(`…; left off - xel_template (autostart = false)`). A resource the repository no longer
-has is removed from the server too. What changed is in the toast and in *Last
-pull*: `main @ 1cb6fcf - 2 resources (updated devtest, same devtest2)`. If a
-resource will not start, the message says so with the server's own reason
-(`did not start - devbad: resource.toml: TOML parse error …`).
-
-`GET /api/admin/dev` is the state, `POST /api/admin/dev` takes
-`{"op": "pull"}`, `{"op": "check"}`, `{"op": "branches"}`, or the settings
-(`repo`, `branch`, `subdir`, `token`, `clear_token`).
-
-* **Check for updates**, and a check every 10 minutes in the scheduler: asks
-  the remote for the branch head and counts what is missing
-  (`Update available (2 commits)`). A commit on the branch therefore also shows
-  up without pressing anything.
-* Changing the repository or the branch forgets the old copy, the old
-  `installed` list and the last-pull line (they belonged to what was replaced).
-* A pull replaces the folder, so a local edit to a pulled resource is lost —
-  that is deliberate: make the change in the repository.
-* `resource.toml` accepts only its own keys (`description`, `version`,
-  `server_scripts`, `client_scripts`, `files`, `ui_page`, `autostart`,
-  `voice`): an unknown one is a parse error and the resource will not start.
-* A resource can write **outside its own folder** — into the server's data
-  folder (`data/…`) — and a removal only takes `resources/<name>`. Check what
-  a resource created before you assume it is gone (a pulled framework may keep a
-  database under `data/`).
-* A real example that works as-is: `https://github.com/xel-framework/xel` with
-  **Folder** `resources` — ten `xel_*` resources, all start, and the clone of
-  the repo at a depth of 1 is a couple of seconds. Two of its resources talk to
-  the platform: `xel_chat` says the built-in `chat` also runs (two chat boxes)
-  until `chat` is stopped and set `autostart = false`.
-
-## Server files
-
-The **Files** tab is a file manager over the server's data folder — what the
-container sees as `/data` (`SIXM_SERVER_TOML`'s directory): `server.toml`,
-`admins.txt`, the `resources` folders and the `store.json` files they keep, the
-certificate.
-
-| | |
-|---|---|
-| **Open / Up / Reload** | walk the folder; the path is shown at the top |
-| **View** | a text file's contents under the list, in a `pre` box |
-| **Edit** | the same box becomes a textarea with **Save** / **Cancel** (files up to 256 kB, the read limit) |
-| **New file / New folder** | named in the box beside the buttons, created in the folder that is open |
-| **Upload** | one or more local files, put into the folder that is open; a name that is already there is replaced |
-| **Delete** | a file, or a folder and everything in it, after a confirm |
-
-Admin only, for writing as well as reading: a viewer gets 403 from every
-`/api/admin/files*` route.
-
-* **A `.key` file is listed, never read, written or deleted** — the row shows a
-  `key` tag and no buttons at all, and the API answers `a key file is listed but
-  never shown` / `a key file is never written from the panel` / `a key file is
-  the server's identity`. The private key stays private.
-* **Nothing outside the folder can be named.** Every path is resolved and
-  checked against the data folder, so a `..` or a symlink pointing elsewhere is
-  refused (`not a path inside the server's data folder`) and a symlink out of
-  the tree is not listed at all.
-* **Writes keep their owner.** A saved or replaced file keeps the ownership and
-  mode it had; a new file takes the ownership of the folder it is in (so
-  everything under `resources/` stays owned by the container's account, which is
-  what a resource needs to write its own `store.json`). Writes go through a
-  temporary file in the same folder and one rename — a save cannot leave half a
-  file.
-* Under `resources/`, every change is followed by the console's `refresh`, so
-  the server picks the folder up at once. Deleting a resource folder stops that
-  resource first.
-* Limits: 256 kB shown, 1 MB per save or upload, a text file must not contain a
-  NUL byte (so a binary file cannot be saved by accident), 400 entries listed
-  per folder ("and N more not shown"). The data folder itself and the top-level
-  `resources` folder cannot be deleted — delete what is inside them instead.
-* `GET /api/admin/files?path=` lists a folder, `GET /api/admin/files/read?path=`
-  returns one file's text; `POST /api/admin/files` takes
-  `{"op": "write", "path", "text"}`, `{"op": "create", "dir", "name", "kind"}`
-  or `{"op": "delete", "path"}`; `POST /api/admin/files/upload?path=&name=` takes
-  the file itself as the request body.
-
-## Console
-
-The Console tab is the server's own output, live. It reads the same log the
-chat tail does (`console.out`), keeps the newest 3000 lines in memory, and
-polls once a second while the tab is open - the same `docker attach` the
-dashboard always holds, never a second one.
-
-* **Pause / Resume** stops the view refreshing; **Clear** empties what is shown
-  (the buffer keeps filling).
-* **Filter** shows only lines containing the text; **hide stats** drops the
-  `[stats] STATS` lines the stats resource streams while anyone is connected -
-  they are most of the volume.
-* **The command box** types a line into the console: anything SixM takes in its
-  own window (`help` lists them). Up and Down recall what you sent (kept in the
-  browser). Every command is written to the activity log on the Overview.
-* **Search the log** greps the whole console file, not just the window on
-  screen: newest first, up to 200 matches, reading backwards so it stays fast
-  on a log that grows tens of MB a day.
-
-## Daily restarts
-
-On the Server settings tab: up to 12 times a day (server local clock, comma separated),
-with an optional in-game announcement 30, 15, 10, 5, 2 and 1 minute before.
-At the time the stock `restart` goes to the console - the one that warns
-players for 30 seconds and stops cleanly, so their game reconnects by itself.
-
-* One restart per configured time per day; the day is remembered so a panel
-  restart does not repeat it.
-* **Cancel a countdown** sends `restart cancel`.
-* A delayed restart is also on the Overview (`Restart in`: `90` seconds or `5m`
-  minutes, an hour at most).
-* This is separate from the automatic **update** schedule: that one looks for a
-  new build, this one only restarts.
-
-## Start and stop the server
-
-The Overview has **Start server** and **Stop server** beside the **Restart**
-button.
-
-**Restart** is one button, and it picks the right restart for the moment: with
-players connected it sends `restart`, which warns them in game and gives them 30
-seconds (their game reconnects by itself); with nobody on it sends `restart now`,
-which skips a warning there is nobody to see. The reply in the *Last action*
-card says which one ran.
-
-**Start server** and **Stop server** drive the container (`docker start` /
-`docker stop -t 15`): stop is a clean SIGTERM with the 15 second grace, and the
-console supervisor waits and re-attaches by itself when it comes back. Nothing
-is lost - `server.toml` and the rest live in the volume.
-
-## Players: the live list, moderation and history
-
-Everything about the people who join is on one tab: who is connected now (with
-how long they have been on), announce, kick and ban, the ban list, who the
-whitelist turned away, and the history below.
-
-**Bans and refusals** come from the moderation resource's own commands. The
-values come from `bans`, `whitelist` and `whitelist refused` on the console
-(cached a few seconds; refreshed at once after a change):
-
-* **Bans** — number, name, date, who banned them and the reason, with **Unban**
-  on each. A ban is for the player's key; the reason is shown to them.
-* **Turned away lately** — recent whitelist refusals with an **Invite** button
-  (`whitelist add r<number>`).
-
-Bans and invitations are SixM's own files; this tab reads and changes them
-through SixM's commands, never by editing the files. Who needs an invitation is
-decided by **who can join** on Server settings — SixM's own three modes
-(`home`, `friends`, `everyone`).
-
-### Player history
-
-Below the live list: every player the panel has seen.
-
-* **Visits** — one row per session (start, how long, `still on` while open).
-* **Playtime** — the total across visits, counted to the last time the player
-  was seen on the poll (every 5 s).
-* **Last seen** and a search box over name or key.
-* **A note** per player, saved on the button.
-
-Kept in `data/players.db` (sqlite, standard library) - the dashboard's own file,
-separate from anything SixM writes. The poller records it: a player who appears
-opens a visit, one who goes closes theirs. Deleting the file resets the history.
-
-## Watchdog
-
-The console is the server's only interface, so a server that stops answering it
-is wedged as far as this panel can tell. The watchdog watches the age of the last
-console reply and, with it switched on, restarts the container when that has
-been silent for longer than the threshold (90 s by default).
-
-* At most **three restarts an hour**, then it stops trying and says so - a
-  genuinely broken server is not restarted in a loop. An hour later it may try
-  again.
-* While the panel itself is starting up the console has not answered yet, so it
-  waits one full threshold before counting that as silence.
-* A stopped container is not the watchdog's business: it only restarts one that
-  is running.
-* Every restart is written to the last-actions log.
-
-## Backups
-
-Snapshots of the server's data directory, under `data/backups/<id>/`: the files
-plus a manifest with a SHA-256 for each of them. Covered: `server.toml`,
-`admins.txt`, `names.txt`, `bans.json`, `whitelist.json`,
-`whitelist-enabled.json`, `sixm-server.character-names.json`, `sixm-server.key`,
-`sixm-server.cert`, `sixm-server.cert.key`, `resources/` and `data/` when present.
-
-* **Create snapshot now** takes a manual one. **Verify** re-hashes every file and
-  says which one differs. **Delete** removes it.
-* **Restore** puts a snapshot back over the data directory, replacing each
-  covered path (so files added inside `resources/` later are removed too). It
-  refuses while the server is running, refuses a snapshot that does not verify,
-  and takes a **pre-restore** snapshot of the current state first so the restore
-  can be undone.
-* **Daily backup** — a time (UTC) and how many automatic snapshots to keep
-  (all, 7, 14 or 30). Manual and pre-restore snapshots are never rotated away.
-  At the time the server is announced, stopped, snapshotted and started again.
-
-A snapshot contains the server key, so `data/backups/` is mode `0700`. Keep a
-copy off the machine as well.
-
-## Appearance
-
-**Branding → Appearance** sets the panel's accent colour, text size (13-18 px)
-and typeface (system sans, serif, monospace or rounded). It is stored in
-`settings.json` and applied as a CSS override on every page, so it is one look
-for everyone who signs in - like the logo.
-
-## A public demo: the read-only login on the public page
-
-Everything in this section is **off unless the instance asks for it**:
-
-```bash
-SIXM_DEMO=yes        # in the .env. Absent, no, 0 or empty: the Demo login
-                     # card is not served at all and the keys are not accepted
-```
-
-With `SIXM_DEMO=yes`, **Branding → Demo login** takes a username and a password.
-With both filled, the *public* page prints them next to a link to the panel:
-
-> **Live demo** - sign in to the admin panel as `demo` / `…` - view only -
-> **Open the panel →**
-
-Either box empty and the line is not shown either. Without `SIXM_DEMO=yes` the
-card is not in the page markup, `demo_user` / `demo_pass` are not in
-`/api/status` and the branding POST ignores them — an ordinary deployment
-carries none of this. The flag is read from the `.env` like everything else, so
-flipping it takes effect without a restart.
-
-It is only the line of text. The account itself is made on **Users** and should
-be given the **viewer** role, which can read everything and change nothing:
-
-| what a viewer can do | what it cannot |
-|---|---|
-| every page and every read endpoint - status, players, chat, console output, resources, files, history, backups list, the update cards | **every write**: actions (restart, announce, kick, ban, who, world, console commands), server settings, branding, appearance, backups, users, files, resource switches, restarts, the update buttons |
-
-The panel enforces that per request, not in the page: a `viewer` session gets a
-`403 "your role (viewer) cannot do that"` on every one of those endpoints, so
-hiding the buttons would change nothing even if it could be bypassed.
-
-## Staff tools: private messages and warnings
-
-With the `stafftools` resource running (this repo ships it; install it into the
-server's `resources/` folder and `start stafftools`), each connected player gets
-a **Message** and a **Warn** button on the Players tab:
-
-* **Message** sends a private notice only that player sees (`Staff: ...`).
-* **Warn** sends a private warning (`Warning: ...`) and logs it.
-
-Both send the player's number **and** their short key to the console command, so
-a reconnect that reuses a number cannot deliver the message to somebody else -
-the resource answers `that player has changed` and the panel shows it. The
-commands are console-only (`staffnotice`, `staffwarn`, `staffstatus`); a player's
-own client can never choose who is told off.
-
-The same resource adds a **Staff** page to the in-game F3 menu with an *Ask staff
-for help* row; pressing it prints `[staff] #7 Name asked for help` on the console,
-which the Console tab shows.
-
-## Admin tags
+## Server settings
+
+The longest tab: one card per setting, from the server's name and description at
+the top to the backups at the bottom. Some cards rewrite a line in
+`server.toml` and restart the server so it picks the change up; the rest are
+console commands or schedules the panel keeps. The cards worth explaining have a
+section of their own below.
+
+### Admin tags
 
 Build 192 can show a tag in front of an admin's name in chat and on their
 nameplate, as `[Admin] Ann: hi`. **Server settings → Admin tags** sets where that
@@ -778,33 +572,31 @@ With the tag on, the line the server prints to its console carries it too:
 `[chat] [Admin] Ann: hello`. The Chat tab pulls the tag out and shows it as a
 badge in front of the name, so the name stays the name.
 
-## Chat
+### Server settings added by build 193
 
-The Chat tab shows what players are saying. There is no chat API to ask, so the
-dashboard reads it the same way it does everything else - from the console log:
-the chat resource prints every line it carries, and a tail picks those lines out.
+Build 193 (p11.198) changed who may join and added three switches. None of them
+breaks the panel — the console formats and `resources --json` are unchanged —
+but four `server.toml` booleans are new and are read at boot, so they are on
+**Server settings**, each card with one Save that writes the file and restarts
+the server the way the *Server details* card does:
 
-```
-22:30:20 [chat] alinolein: gleich da                say (everyone)
-22:30:20 [chat] * alice waves                       /me
-22:30:20 [chat] alice (near, 2 heard): psst         /l, within 40 m
-22:30:20 [chat] server: restarting in 30 seconds    /say
-```
+| Setting | server.toml | Default | What it does |
+|---|---|---|---|
+| **Only this build** | `same_build` | `true` | only games on the server's own build get in; another build is refused, updates itself to this one and joins again. Off lets other builds in, and `min_build` / `old_builds` decide who is warned or refused (setting `min_build` turns `same_build` off by itself) |
+| **Wanted levels** | `wanted` | `true` | free roam police and stars; off, the police never come |
+| **Idle heartbeat** | `idle_heartbeat` | `true` | a player standing still is passed on 4–5 times a second instead of about 20 |
+| **Compact voice** | `compact_voice` | `true` | games that decode Opus get only the Opus part of each voice frame |
 
-* **Whispers (`/w`) never appear.** The game does not print them - upstream's
-  own comment: *"Whispers are not logged: they are between the two."* Nothing
-  the dashboard can do makes them visible, and that is the right default.
-* On start the tail scrolls back through the log until it has the last 500
-  messages, so the tab opens with the recent conversation; after that it reads
-  what is appended while it runs (one read a second).
-* Messages are kept **in memory only** - nothing is written to disk, and a
-  restart of the dashboard rebuilds the list from the log again.
-* The log line only carries a time of day, so the date shown is inferred: today
-  at that time, or yesterday if that would be in the future.
-* The list is read-only. Use *Announce* on the Players tab, or `/say` from the
-  server console, to speak.
+* The **Client builds** card also shows the installed build, so the rule and the
+  number it applies to are in one place.
+* With `same_build` on, a player on the old build sees the server's refusal in
+  the console (`refused: This server runs SixM build 193, yours is build 192…`);
+  the game then changes build and rejoins by itself.
+* `min_build` and `old_builds` are not editable from the panel — they only
+  matter with **Only this build** off, and the card says so; edit them in the
+  file (or the Files tab) when you need them.
 
-## Server version
+### Server version
 
 The server is built from the git checkout (`SIXM_SRC_DIR`), so *which version*
 is which commit the checkout sits on. On **Server settings**, the *Server
@@ -837,31 +629,7 @@ releases — newest first, each `build N — p11.NNN (date)` — plus
   tag's own `crates/larp-net/src/lib.rs`, not from the tree that happens to be
   checked out.
 
-## Server settings added by build 193
-
-Build 193 (p11.198) changed who may join and added three switches. None of them
-breaks the panel — the console formats and `resources --json` are unchanged —
-but four `server.toml` booleans are new and are read at boot, so they are on
-**Server settings**, each card with one Save that writes the file and restarts
-the server the way the *Server details* card does:
-
-| Setting | server.toml | Default | What it does |
-|---|---|---|---|
-| **Only this build** | `same_build` | `true` | only games on the server's own build get in; another build is refused, updates itself to this one and joins again. Off lets other builds in, and `min_build` / `old_builds` decide who is warned or refused (setting `min_build` turns `same_build` off by itself) |
-| **Wanted levels** | `wanted` | `true` | free roam police and stars; off, the police never come |
-| **Idle heartbeat** | `idle_heartbeat` | `true` | a player standing still is passed on 4–5 times a second instead of about 20 |
-| **Compact voice** | `compact_voice` | `true` | games that decode Opus get only the Opus part of each voice frame |
-
-* The **Client builds** card also shows the installed build, so the rule and the
-  number it applies to are in one place.
-* With `same_build` on, a player on the old build sees the server's refusal in
-  the console (`refused: This server runs SixM build 193, yours is build 192…`);
-  the game then changes build and rejoins by itself.
-* `min_build` and `old_builds` are not editable from the panel — they only
-  matter with **Only this build** off, and the card says so; edit them in the
-  file (or the Files tab) when you need them.
-
-## Automatic server updates
+### Automatic server updates
 
 This updates the **SixM game server**, not the dashboard - the two are separate
 on purpose and the cards say so:
@@ -929,7 +697,7 @@ The server's own restart message tells players the game reconnects by itself, so
 a scheduled update at 04:00 is a normal SixM restart — players who are on are
 dropped briefly and rejoin.
 
-## Dashboard updates
+### Dashboard updates
 
 The panel is a git checkout of this repository, so it can update itself the
 same way the SixM server does — on **Server settings**, the *Dashboard updates*
@@ -968,6 +736,298 @@ says which of the two updates is waiting).
 * API: `GET /api/admin/dashboard` (status), `GET /api/admin/dashboard/log`,
   `POST /api/admin/dashboard` with `{"op": "check"}` or `{"op": "update"}`
   (admin).
+
+### Daily restarts
+
+On the Server settings tab: up to 12 times a day (server local clock, comma separated),
+with an optional in-game announcement 30, 15, 10, 5, 2 and 1 minute before.
+At the time the stock `restart` goes to the console - the one that warns
+players for 30 seconds and stops cleanly, so their game reconnects by itself.
+
+* One restart per configured time per day; the day is remembered so a panel
+  restart does not repeat it.
+* **Cancel a countdown** sends `restart cancel`.
+* A delayed restart is also on the Overview (`Restart in`: `90` seconds or `5m`
+  minutes, an hour at most).
+* This is separate from the automatic **update** schedule: that one looks for a
+  new build, this one only restarts.
+
+### Backups
+
+Snapshots of the server's data directory, under `data/backups/<id>/`: the files
+plus a manifest with a SHA-256 for each of them. Covered: `server.toml`,
+`admins.txt`, `names.txt`, `bans.json`, `whitelist.json`,
+`whitelist-enabled.json`, `sixm-server.character-names.json`, `sixm-server.key`,
+`sixm-server.cert`, `sixm-server.cert.key`, `resources/` and `data/` when present.
+
+* **Create snapshot now** takes a manual one. **Verify** re-hashes every file and
+  says which one differs. **Delete** removes it.
+* **Restore** puts a snapshot back over the data directory, replacing each
+  covered path (so files added inside `resources/` later are removed too). It
+  refuses while the server is running, refuses a snapshot that does not verify,
+  and takes a **pre-restore** snapshot of the current state first so the restore
+  can be undone.
+* **Daily backup** — a time (UTC) and how many automatic snapshots to keep
+  (all, 7, 14 or 30). Manual and pre-restore snapshots are never rotated away.
+  At the time the server is announced, stopped, snapshotted and started again.
+
+A snapshot contains the server key, so `data/backups/` is mode `0700`. Keep a
+copy off the machine as well.
+
+## World
+
+Two cards. **Traffic and pedestrians** sets how dense the free-roam traffic and
+pedestrians are - applied to the running server and written to `server.toml` so
+it survives a restart. **Time and weather** sets the in-game clock, the weather
+and whether ambient traffic runs at all.
+
+## Resources
+
+The Resources tab lists everything in the server's `resources` folder and
+gives each one a switch.
+
+| | |
+|---|---|
+| **Status** | `running` / `stopped`, from the console's `resources` command (asked every 30 s and straight after a change) |
+| **Switch** | writes `autostart` in that resource's `resource.toml` **and** sends `start <name>` / `stop <name>` to the console, so the change is immediate and survives a restart |
+| **Row** | name, version, description, memory and generation while running |
+| **Search** | narrows the list as you type — each term must match the name, the description or the version (space-separated terms all have to match) |
+
+`autostart = true` (the default when the line is absent) is what makes SixM load
+a resource at boot; `autostart = false` keeps it off. The dashboard edits only
+that one line — the rest of `resource.toml`, comments included, is left alone.
+
+* Turn a resource **off** and it is stopped now *and* left out of the next boot.
+* Turn it **on** and it starts now *and* loads at boot from then on.
+* With the server down the tab still lists what is on disk and says so — live
+  status and the immediate start/stop are unavailable, but the switch still
+  edits `autostart`.
+* A FiveM-style resource (`fxmanifest.lua`, no `resource.toml`) is listed but has
+  no switch — SixM's `autostart` does not exist for it.
+
+Stopping a resource that other things depend on is up to you: stopping `chat`
+takes the chat box away, stopping `voice` the proximity voice.
+
+**Refresh** (beside the search box) sends the console's `refresh` — the server
+re-reads its resources folder — then asks for the list again, so a resource
+that was put there outside the panel (or deleted) shows up with its live
+status. It is `POST /api/admin/resources` with `{"op": "refresh"}`. With the
+server down it only re-reads the inventory on disk.
+
+## Files
+
+The **Files** tab is a file manager over the server's data folder — what the
+container sees as `/data` (`SIXM_SERVER_TOML`'s directory): `server.toml`,
+`admins.txt`, the `resources` folders and the `store.json` files they keep, the
+certificate.
+
+| | |
+|---|---|
+| **Open / Up / Reload** | walk the folder; the path is shown at the top |
+| **View** | a text file's contents under the list, in a `pre` box |
+| **Edit** | the same box becomes a textarea with **Save** / **Cancel** (files up to 256 kB, the read limit) |
+| **New file / New folder** | named in the box beside the buttons, created in the folder that is open |
+| **Upload** | one or more local files, put into the folder that is open; a name that is already there is replaced |
+| **Delete** | a file, or a folder and everything in it, after a confirm |
+
+Admin only, for writing as well as reading: a viewer gets 403 from every
+`/api/admin/files*` route.
+
+* **A `.key` file is listed, never read, written or deleted** — the row shows a
+  `key` tag and no buttons at all, and the API answers `a key file is listed but
+  never shown` / `a key file is never written from the panel` / `a key file is
+  the server's identity`. The private key stays private.
+* **Nothing outside the folder can be named.** Every path is resolved and
+  checked against the data folder, so a `..` or a symlink pointing elsewhere is
+  refused (`not a path inside the server's data folder`) and a symlink out of
+  the tree is not listed at all.
+* **Writes keep their owner.** A saved or replaced file keeps the ownership and
+  mode it had; a new file takes the ownership of the folder it is in (so
+  everything under `resources/` stays owned by the container's account, which is
+  what a resource needs to write its own `store.json`). Writes go through a
+  temporary file in the same folder and one rename — a save cannot leave half a
+  file.
+* Under `resources/`, every change is followed by the console's `refresh`, so
+  the server picks the folder up at once. Deleting a resource folder stops that
+  resource first.
+* Limits: 256 kB shown, 1 MB per save or upload, a text file must not contain a
+  NUL byte (so a binary file cannot be saved by accident), 400 entries listed
+  per folder ("and N more not shown"). The data folder itself and the top-level
+  `resources` folder cannot be deleted — delete what is inside them instead.
+* `GET /api/admin/files?path=` lists a folder, `GET /api/admin/files/read?path=`
+  returns one file's text; `POST /api/admin/files` takes
+  `{"op": "write", "path", "text"}`, `{"op": "create", "dir", "name", "kind"}`
+  or `{"op": "delete", "path"}`; `POST /api/admin/files/upload?path=&name=` takes
+  the file itself as the request body.
+
+## Developers
+
+For resource development: point the panel at a git repository, pick a branch,
+and a **Pull** copies the resource folders out of it into the server's
+`resources` folder. Push to the repository, press Pull — nothing to upload by
+hand. Off unless the instance asks for it:
+
+```bash
+SIXM_DEV=yes        # in the .env. Absent / no: the Developers tab does not exist
+```
+
+The tab is **admin only** (it reads and writes a git checkout), and without the
+flag the endpoints answer 404 and the tab is not in the served page at all.
+
+| field | what it is |
+|---|---|
+| **Repository** | `https://…` (or `git@…`). A clone of it lives in `<data dir>/dev-src` |
+| **Branch** | the branch to follow; blank means the repository's own default. **List branches** asks the remote |
+| **Folder** | where the resource folders are inside the repo; blank means the repository root |
+| **Token** | optional, for a private repository. Stored in `dev.json` (0600) and never sent back to the page — the box says one is saved. **Forget token** removes it |
+
+A folder counts as a resource when it has a `resource.toml` (or a
+`fxmanifest.lua` / `__resource.lua`) inside it — the same rule the Resources
+tab uses.
+
+**Pull** does the whole cycle: fetch, check out the branch (a hard reset to the
+remote — the repository is the source of truth), copy every resource folder
+over the one in `resources/`, then tell the server to re-read the folder and
+restart the resources it actually changed. A resource whose `resource.toml`
+says `autostart = false` is **left off** unless it was already running — a
+template folder is not loaded just because it was pulled
+(`…; left off - xel_template (autostart = false)`). A resource the repository no longer
+has is removed from the server too. What changed is in the toast and in *Last
+pull*: `main @ 1cb6fcf - 2 resources (updated devtest, same devtest2)`. If a
+resource will not start, the message says so with the server's own reason
+(`did not start - devbad: resource.toml: TOML parse error …`).
+
+`GET /api/admin/dev` is the state, `POST /api/admin/dev` takes
+`{"op": "pull"}`, `{"op": "check"}`, `{"op": "branches"}`, or the settings
+(`repo`, `branch`, `subdir`, `token`, `clear_token`).
+
+* **Check for updates**, and a check every 10 minutes in the scheduler: asks
+  the remote for the branch head and counts what is missing
+  (`Update available (2 commits)`). A commit on the branch therefore also shows
+  up without pressing anything.
+* Changing the repository or the branch forgets the old copy, the old
+  `installed` list and the last-pull line (they belonged to what was replaced).
+* A pull replaces the folder, so a local edit to a pulled resource is lost —
+  that is deliberate: make the change in the repository.
+* `resource.toml` accepts only its own keys (`description`, `version`,
+  `server_scripts`, `client_scripts`, `files`, `ui_page`, `autostart`,
+  `voice`): an unknown one is a parse error and the resource will not start.
+* A resource can write **outside its own folder** — into the server's data
+  folder (`data/…`) — and a removal only takes `resources/<name>`. Check what
+  a resource created before you assume it is gone (a pulled framework may keep a
+  database under `data/`).
+* A real example that works as-is: `https://github.com/xel-framework/xel` with
+  **Folder** `resources` — ten `xel_*` resources, all start, and the clone of
+  the repo at a depth of 1 is a couple of seconds. Two of its resources talk to
+  the platform: `xel_chat` says the built-in `chat` also runs (two chat boxes)
+  until `chat` is stopped and set `autostart = false`.
+
+## Branding
+
+What the pages look like: the panel's own appearance (accent colour, text size,
+typeface), the logo, the community name and tagline, and the links on the public
+page - plus, on an instance with `SIXM_DEMO=yes`, the demo login printed there.
+
+### Appearance
+
+**Branding → Appearance** sets the panel's accent colour, text size (13-18 px)
+and typeface (system sans, serif, monospace or rounded). It is stored in
+`settings.json` and applied as a CSS override on every page, so it is one look
+for everyone who signs in - like the logo.
+
+### Demo login
+
+Everything in this section is **off unless the instance asks for it**:
+
+```bash
+SIXM_DEMO=yes        # in the .env. Absent, no, 0 or empty: the Demo login
+                     # card is not served at all and the keys are not accepted
+```
+
+With `SIXM_DEMO=yes`, **Branding → Demo login** takes a username and a password.
+With both filled, the *public* page prints them next to a link to the panel:
+
+> **Live demo** - sign in to the admin panel as `demo` / `…` - view only -
+> **Open the panel →**
+
+Either box empty and the line is not shown either. Without `SIXM_DEMO=yes` the
+card is not in the page markup, `demo_user` / `demo_pass` are not in
+`/api/status` and the branding POST ignores them — an ordinary deployment
+carries none of this. The flag is read from the `.env` like everything else, so
+flipping it takes effect without a restart.
+
+It is only the line of text. The account itself is made on **Users** and should
+be given the **viewer** role, which can read everything and change nothing:
+
+| what a viewer can do | what it cannot |
+|---|---|
+| every page and every read endpoint - status, players, chat, console output, resources, files, history, backups list, the update cards | **every write**: actions (restart, announce, kick, ban, who, world, console commands), server settings, branding, appearance, backups, users, files, resource switches, restarts, the update buttons |
+
+The panel enforces that per request, not in the page: a `viewer` session gets a
+`403 "your role (viewer) cannot do that"` on every one of those endpoints, so
+hiding the buttons would change nothing even if it could be bypassed.
+
+## Admins
+
+`admins.txt` - who may run admin commands **in the game**: a player name or
+`#id`, with **Add admin** and **Remove**. This is the game server's own list and
+has nothing to do with signing in to this panel (that is the Users tab).
+
+## Users
+
+Who may sign in to this panel: the account list and the form to add or change
+one. The roles and how the first account and the `.env` login work are in
+[Sign-in and accounts](#sign-in-and-accounts).
+
+## Endpoints
+
+| | | |
+|---|---|---|
+| `GET /` | public | the status page |
+| `GET /api/status` | public | the same data as JSON |
+| `GET /logo` | public | the uploaded logo |
+| `GET /health` | public | `{"ok": true}` |
+| `GET`/`POST /admin/login` | public | sign-in form |
+| `GET /admin/logout` | public | clears the session, back to `/` |
+| `GET /admin` | login | the admin panel |
+| `POST /api/admin/action` | login | `{"action": "...", "args": [...]}` |
+| `GET /api/admin/config` | login | progress of a background settings save |
+| `GET`/`POST /api/admin/branding` | login / admin | logo, community name, links, demo login |
+| `GET /api/admin/host` | login | CPU, memory, storage, container usage |
+| `GET`/`POST /api/admin/update` | login / admin | upstream version check, run the update |
+| `GET`/`POST /api/admin/autoupdate` | login / admin | the update schedule (`mode` = `schedule` or `interval`, `interval_hours`) |
+| `GET`/`POST /api/admin/dashboard` | login / admin | this panel's own update: status, `{"op": "check"|"update"}` |
+| `GET /api/admin/dashboard/log` | login | log of the dashboard update |
+| `GET`/`POST /api/admin/versions` | login / admin | installed build, the release list and the pin; POST `{tag}` pins and rebuilds |
+| `GET /api/admin/chat?since=` | login | the game's chat (`since` = last seq seen) |
+| `GET /api/admin/console?since=` | login | console output (tail; `since` = line number) |
+| `POST /api/admin/console` | admin | `{"command": "..."}` — type into the console |
+| `GET /api/admin/console/search?q=` | login | search the whole console log file |
+| `GET /api/admin/moderation` | login | bans, whitelist, invitations, refusals |
+| `GET`/`POST /api/admin/restarts` | login / admin | the daily restart schedule |
+| `GET /api/admin/history?q=` | login | known players, playtime, notes |
+| `GET`/`POST /api/admin/users` | admin | accounts and roles |
+| `GET /api/admin/history/visits?key=` | login | one player's visits |
+| `GET`/`POST /api/admin/watchdog` | login / admin | the hang watchdog |
+| `GET`/`POST /api/admin/backups` | admin | snapshots: create, verify, restore, delete, schedule |
+| `GET`/`POST /api/admin/appearance` | login / admin | accent colour, text size, typeface |
+| `POST /api/admin/history` | moderator | save a player note |
+| `GET /api/admin/activity?limit=` | login | the last actions the panel ran |
+| `GET`/`POST /api/admin/resources` | login / admin | list resources, turn one on or off |
+| `GET /api/admin/files?path=` | admin | list a folder of the server's data folder |
+| `GET /api/admin/files/read?path=` | admin | one text file from it (.key never) |
+| `GET /api/admin/update/log` | login | log of the running update |
+| `GET`/`POST /api/admin/dev` | admin | resource repository: state, `{"op": "pull"|"check"|"branches"}` or the settings — only with `SIXM_DEV=yes` (404 otherwise) |
+
+## On a phone
+
+Under 900 px the sidebar is a **slide-in drawer** rather than a strip across the
+top: a menu button in the header opens it, and tapping a tab, tapping outside
+it or Escape closes it. The drawer scrolls on its own if the list is long, and
+the page behind it does not scroll while it is open. Above 900 px the sidebar is
+the usual fixed column.
+
+The public page and the sign-in page are single-column at that width already.
 
 ## Troubleshooting
 
@@ -1036,7 +1096,7 @@ Two cases that get said out loud rather than assumed:
 The same applies before cloning for a second instance: if
 `origin/main..main` is not empty, push first.
 
-## Files
+## Repository layout
 
 ```
 sixm_dash.py                      the whole dashboard: pages, API, console bridge
