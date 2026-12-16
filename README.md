@@ -281,6 +281,7 @@ a hosting panel that pins the dashboard version and takes the snapshots.
 |---|---|
 | **Server settings → Dashboard updates** | not shown; `/api/admin/dashboard` and `/api/admin/dashboard/log` answer 404 |
 | **Server settings → Backups** | not shown; `GET`/`POST /api/admin/backups` answer 404 |
+| **Server settings → Databases** | not shown; `GET /api/admin/databases` answers 404 |
 | Everything else | unchanged: the game server's own updates, restarts, players, console, files, tokens |
 | The daily snapshot | **still runs.** `backups_tick()` reads `data/backups.json`, which is the host's schedule, and copies off-site as before - hiding the card does not stop a backup being taken |
 
@@ -636,6 +637,36 @@ the server the way the *Server details* card does:
   matter with **Only this build** off, and the card says so; edit them in the
   file (or the Files tab) when you need them.
 
+### Server settings added by build 194
+
+Build 194 (p11.199) added an optional resource, an empty-world mode, the budget
+for files a server sends to a game, and who may use the F9 console's tools.
+They are on **Server settings** in one **Build 194** card with one Save, which
+writes `server.toml` and restarts the server the way the other cards do.
+
+The card is hidden while the installed build is older than 194, and the save is
+refused whatever the page shows: FasterMP parses `server.toml` strictly, so one
+of these keys written to a build 193 server stops it starting.
+
+| Setting | server.toml | Default | What it does |
+|---|---|---|---|
+| **FasterMP Online** | `optional = ["online"]` | off | wallet, jobs, car dealer and garage, XP and levels, daily tasks, `/top`. The optional resource is only copied to `resources/online` and started when this is on |
+| **Empty world** | `empty_world` | `false` | free roam with the built-in map icons hidden. Also turns the story entry of the server listing off, and stops the default resources being updated while it is set |
+| **Stream per player** | `stream_player_kib` | `512` | KiB of the files a server sends (textures) that one player may hold |
+| **Stream, server** | `stream_server_kib` | `4096` | KiB in total across every player |
+| **F9 console: cars / people / moves / code / tests** | `[console]` | `all` | who may use each family of the F9 console's tools: every player, admins only (`admins.txt`), or nobody. `cars` is car, share, directcars, drop; `people` is spawn, clone, walker, find, walk, stop, obey, health, del; `moves` is the server's own `tp` and `spawnpoint`; `code` is eval, execute, nui press; `tests` is loopback, fakelook, marker, notice |
+
+* Every one of them is read at boot, so **Save** restarts the server.
+* Turned on, **FasterMP Online** is copied in and started at the next boot and
+  the **Resources** tab then lists `online` like any other resource. A resource
+  that is on disk but not switched on here answers
+  `online is optional: enable it in server.toml and use its exact lowercase name`.
+* `optional` is the one key the panel writes as a list; the form shows a single
+  checkbox because `online` is the only value FasterMP accepts.
+* Build 194 also ships four more default resources — `crews`, `events`,
+  `passive`, `sprint` — which the **Resources** tab picks up from disk like the
+  rest; nothing in the panel had to change for them.
+
 ### Server version
 
 The server is built from the git checkout (`SIXM_SRC_DIR`), so *which version*
@@ -839,6 +870,41 @@ SIXM_BACKUP_SMB_NAME=myserver        # default: the folder above this checkout
   now** does too. `POST /api/admin/backups {"op": "offsite"}` re-pushes the
   newest snapshot by hand (add `"id"` to pick one).
 * Old archives on the share are not deleted by the panel - prune them there.
+
+### Databases
+
+FasterMP gives each resource a SQLite file of its own at
+`data/db/<resource>.db` (the `save` resource keeps one, and so does FasterMP
+Online), and takes a daily copy of each into `data/backups/<resource>/`. The
+**Databases** card lists both, read from disk, with three buttons that ask the
+server to do the work:
+
+| Button | Sent to the console | What it does |
+|---|---|---|
+| **Back up now** | `db backup <resource>` | a fresh snapshot beside the file |
+| **Export .sql** | `db export <resource>` | a `.sql` dump of that database |
+| **Restore** (per snapshot) | `db restore <resource> <snapshot.db>` | puts a snapshot back; FasterMP refuses while a resource is holding that file |
+
+The panel never opens a database. FasterMP owns those files, keeps a lease on
+one while a resource is using it, and runs every job on its own worker, so the
+card only sends the console command and shows the reply. The job's own answer
+is printed in the **Console** tab: `database job queued; see server log` first,
+then `db save.db 12288 bytes; last backup: …` and the table names. A restore of
+a database nothing is using is all that usually needs; anything else, edit the
+resource or stop the server first.
+
+* **PostgreSQL:** with `[database] url` in `server.toml` there is nothing in
+  `data/db` — each resource gets a schema of its own — and FasterMP's console
+  answers `not with PostgreSQL: use its own tools (psql, pg_dump, pg_restore)`.
+  The card says so, shows no buttons and the panel cannot see that data at all;
+  back it up with `pg_dump`.
+* The daily snapshot is FasterMP's own ([database] `daily_backup`, on by
+  default). **Back up now** is for when you want one straight away.
+* The panel's **Backups** card already carries these files: its snapshot roots
+  include `data`, so `data/db` and `data/backups` travel with every snapshot
+  and with its off-site copy.
+* The card is admin-only, and like **Backups** and **Dashboard updates** it is
+  neither served nor answered in hosting mode (`SIXM_HOSTING=yes`).
 
 ## World
 
@@ -1101,6 +1167,7 @@ token can do at once; *Revoke* stops it immediately.
 | `GET /api/admin/history/visits?key=` | login | one player's visits |
 | `GET`/`POST /api/admin/watchdog` | login / admin | the hang watchdog |
 | `GET`/`POST /api/admin/backups` | admin | snapshots: create, verify, restore, delete, schedule, offsite |
+| `GET /api/admin/databases` | admin | the resource SQLite files in `data/db` and the server's own snapshots; 404 in hosting mode |
 | `GET`/`POST /api/admin/appearance` | login / admin | accent colour, text size, typeface |
 | `POST /api/admin/history` | moderator | save a player note |
 | `GET /api/admin/activity?limit=` | login | the last actions the panel ran |
