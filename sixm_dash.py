@@ -5485,15 +5485,29 @@ def dev_pull():
         say += "; removed " + ", ".join(removed)
     # let the server see the folder again, and restart what was replaced
     failed = []
+    skipped = []
     if container_info()["running"]:
+        # what was loaded before the copy: a resource with autostart = false is
+        # left alone unless it was already running (the server keeps it), so a
+        # template or a switched-off resource is not started by a pull
+        live = STATE.get("resources") or {}
+        was_running = {r.get("name") for r in live.get("list", [])
+                       if r.get("running")}
+        inv = resource_inventory()
         resource_refresh()
         for name in changed:
+            if not inv.get(name, {}).get("autostart", True) \
+                    and name not in was_running:
+                skipped.append(name)
+                continue
             try:
                 ok, _msg, err = resource_lifecycle(name, "restart")
             except Exception as exc:
                 ok, err = False, str(exc)
             if not ok:
                 failed.append("%s: %s" % (name, (err or "did not start").strip()))
+    if skipped:
+        say += "; left off - " + ", ".join(skipped) + " (autostart = false)"
     if failed:
         say += "; did not start - " + "; ".join(failed)[:300]
     return True, say, ""
