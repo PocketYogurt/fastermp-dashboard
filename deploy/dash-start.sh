@@ -16,6 +16,10 @@
 set -u
 
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+# the directory this script was called from, before symlinks are resolved - the
+# supervisor may have been started through that path (a symlink at the instance
+# root) rather than the resolved one, and both have to count as "ours"
+CALLED="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || true)"
 ENVFILE="$HERE/../.env"
 
 envval() {  # key, default - plain first match in .env, no shell expansion
@@ -35,6 +39,18 @@ DASH="${SIXM_DASH_PY:-$(envval SIXM_DASH_PY "$(cd "$HERE/.." && pwd)/sixm_dash.p
 SUP="$HERE/console-supervisor.sh"
 PY="${SIXM_PYTHON:-$(command -v python3 || echo /usr/bin/python3)}"
 
+# The guards are this instance's own script paths, never a bare file name: on a
+# host running two SixM instances, `pgrep -f sixm_dash\.py` matches the OTHER
+# instance's process and this one is silently never started.
+ere() {  # a literal path, escaped for pgrep -f (which takes an ERE)
+  printf '%s' "$1" | sed 's/[][\\.^$*+?(){}|]/\\&/g'
+}
+
+SUPERVISOR_PAT="$(ere "$SUP")"
+if [ -n "$CALLED" ] && [ "$CALLED" != "$HERE" ]; then
+  SUPERVISOR_PAT="$SUPERVISOR_PAT|$(ere "$CALLED/console-supervisor.sh")"
+fi
+
 start_one() {  # name, pattern, command...
   local name="$1" pat="$2"; shift 2
   if pgrep -f "$pat" >/dev/null 2>&1; then
@@ -51,7 +67,7 @@ start_one() {  # name, pattern, command...
   fi
 }
 
-start_one console-supervisor 'console-supervisor\.sh' /bin/bash "$SUP"
-start_one dash 'sixm_dash\.py' "$PY" "$DASH"
+start_one console-supervisor "$SUPERVISOR_PAT" /bin/bash "$SUP"
+start_one dash "$(ere "$DASH")" "$PY" "$DASH"
 
 exit 0

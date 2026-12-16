@@ -185,6 +185,13 @@ $EDITOR .env            # set SIXM_ADMIN_USER and SIXM_ADMIN_PASSWORD
 It is idempotent — run it from cron `@reboot` if you like, or use the systemd
 units in `deploy/`.
 
+Its "already running" guards are this checkout's **own script paths**
+(`/…/dash/sixm_dash.py`), not bare file names. That matters on a host with two
+SixM servers: a guard of `pgrep -f sixm_dash\.py` matches the *other*
+instance's process, so this instance's panel is silently never started — and the
+same guard is what a dashboard update re-runs, so the update would leave the
+panel down.
+
 **4. Look at it.** `http://localhost:8095` is the public page;
 `http://localhost:8095/admin` asks you to sign in with the username and
 password from `.env`.
@@ -527,8 +534,14 @@ players for 30 seconds and stops cleanly, so their game reconnects by itself.
 
 ## Start and stop the server
 
-The Overview has **Start server** and **Stop server** beside the restart
-buttons. They drive the container (`docker start` / `docker stop -t 15`): stop
+The Overview has **Start server** and **Stop server** beside the **Restart**
+button.
+
+**Restart** is one button, and it picks the right restart for the moment: with
+players connected it sends `restart`, which warns them in game and gives them 30
+seconds (their game reconnects by itself); with nobody on it sends `restart now`,
+which skips a warning there is nobody to see. The reply in the *Last action*
+card says which one ran. They drive the container (`docker start` / `docker stop -t 15`): stop
 is a clean SIGTERM with the 15 second grace, and the console supervisor waits
 and re-attaches by itself when it comes back. Nothing is lost - `server.toml`
 and the rest live in the volume.
@@ -701,7 +714,7 @@ releases — newest first, each `build N — p11.NNN (date)` — plus
   updates. `update.sh --version p11.196` / `--version latest` does the same from
   a shell.
 * **Pinned, nothing moves on its own.** The automatic updates return `pinned`
-  and record that in *Last automatic attempt*; the *Upstream updates* card
+  and record that in *Last server update attempt*; the *SixM server updates* card
   reads `pinned to build 191 (p11.196)` and the sidebar notice stays hidden,
   instead of offering an update that would undo the pin.
 * Switching checks out the tag detached, so the pin also survives a dashboard
@@ -738,14 +751,24 @@ the server the way the *Server details* card does:
   matter with **Only this build** off, and the card says so; edit them in the
   file (or the Files tab) when you need them.
 
-## Automatic updates
+## Automatic server updates
 
-When upstream has something new a notice appears in the sidebar (*An update for
-SixM is available*). Clicking it opens **Server settings** and scrolls straight
-to the *Upstream updates* card, with a brief outline so it is obvious where it
-went - on a phone it also closes the menu drawer on the way.
+This updates the **SixM game server**, not the dashboard - the two are separate
+on purpose and the cards say so:
 
-On **Server settings**, under *Automatic updates*: **Run** picks between two
+| Card on Server settings | What it updates | Restarts |
+|---|---|---|
+| **SixM server updates** | the game server (`update.sh`) | the container, 2-3 min |
+| **Dashboard updates** | this panel only (its own git checkout) | the panel, ~2 s |
+| **Automatic server updates** | the game server, on a schedule | the container, 2-3 min |
+
+When upstream has something new a notice appears in the sidebar (*A SixM server
+update is available*); a new dashboard commit raises its own (*A SixM Dashboard
+update is available*). Clicking either opens **Server settings** and scrolls
+straight to its card, with a brief outline so it is obvious where it went - on a
+phone it also closes the menu drawer on the way.
+
+On **Server settings**, under *Automatic server updates*: **Run** picks between two
 schedules — *at a time of day* (a clock time plus which days) and *every so
 many hours* (1–168, counted from the last attempt). They are mutually
 exclusive, by construction:
