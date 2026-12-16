@@ -62,17 +62,17 @@ The tabs, in the order they appear in the panel:
 |---|---|
 | ![Resources](docs/screenshots/admin-resources.png) | ![Files](docs/screenshots/admin-files.png) |
 
-| Branding | Admins |
+| Developers | Branding |
 |---|---|
-| ![Branding](docs/screenshots/admin-branding.png) | ![Admins](docs/screenshots/admin-admins.png) |
+| ![Developers](docs/screenshots/admin-developers.png) | ![Branding](docs/screenshots/admin-branding.png) |
 
-| Users | Sign in |
+| Admins | Users |
 |---|---|
-| ![Users](docs/screenshots/admin-users.png) | ![Sign in](docs/screenshots/login.png) |
+| ![Admins](docs/screenshots/admin-admins.png) | ![Users](docs/screenshots/admin-users.png) |
 
-| Admin panel on a phone | Public page on a phone |
-|---|---|
-| ![Admin panel on a phone](docs/screenshots/admin-phone.png) | ![Public page on a phone](docs/screenshots/public-phone.png) |
+| Sign in |
+|---|
+| ![Sign in](docs/screenshots/login.png) |
 
 </details>
 
