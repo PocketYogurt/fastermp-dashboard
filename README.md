@@ -56,9 +56,10 @@ the server from a browser instead of a terminal.
 
 * **Overview** — how many players are on (of the slot limit), CPU, memory,
   storage and load of the machine, the game container's own CPU and memory,
-  restart controls (restart, restart now, cancel, a delayed restart, start and
-  stop the server), a **watchdog** that restarts a silent server, and a log of
-  the last actions taken from the panel
+  **Restart** (one button: with players on it warns them and gives 30 s, with
+  nobody on it restarts straight away), **Start server** / **Stop server**, a
+  delayed restart (`Restart in`), a **watchdog** that restarts a silent server,
+  and a log of the last actions taken from the panel
 * **Players** — who is on and for how long, kick, ban, announce, **Message**
   and **Warn** a player privately, a **history** of every visit with playtime
   and a note per player, the **ban list** with unban, and who the whitelist
@@ -82,8 +83,13 @@ the server from a browser instead of a terminal.
   on/off switch that persists, a restart button, a refresh button and a search box
 * **Files** — a file manager for the server's data folder: view, edit, create,
   upload, delete (key files listed, never touched)
+* **Developers** — only on an instance with `SIXM_DEV=yes` (admin only): pull
+  resource folders from a git repository, with a branch selector and an update
+  check
 * **Branding** — the panel's appearance (accent colour, text size, typeface),
-  upload a logo, set the community name and tagline, add links
+  upload a logo, set the community name and tagline, add links, and — only on
+  an instance with `SIXM_DEMO=yes` — the **Demo login** printed on the public
+  page
 * **Admins** — the game server's own admin list
 * **Users** — accounts for this panel and their roles
 
@@ -252,6 +258,9 @@ or as environment variables, which win over the file.
 | `SIXM_LISTEN_PORT` | `8095` | port to listen on |
 | `SIXM_PUBLIC_HOST` | *(request host)* | address shown to players |
 | `SIXM_GAME_PORT` | `30120` | game port, shown to players |
+| `SIXM_SERVER_DATA` | the data folder beside the checkout | the server's data folder (`server.toml`, `resources/`, …) |
+| `SIXM_DEMO` | *(unset = off)* | `yes` puts the **Demo login** card on Branding and prints that login on the public page |
+| `SIXM_DEV` | *(unset = off)* | `yes` adds the **Developers** tab (pull resources from a git repository); admin only |
 
 If `SIXM_ADMIN_USER` / `SIXM_ADMIN_PASSWORD` are unset the panel answers `503`
 rather than falling open. Change the password in `.env` and it takes effect on
@@ -269,6 +278,9 @@ role:
 | `admin` | everything, including the Users tab, the console, updates and the server's start/stop |
 | `moderator` | look at everything and moderate: kick, ban, unban, announce, whitelist, player notes |
 | `viewer` | look only — every change is refused |
+
+Two reads are admin-only as well: the **Files** tab (the server's data folder)
+and the **Developers** tab — a viewer gets a 403 there instead.
 
 * **The first account is an admin.** With no accounts yet, `/admin/login` asks
   you to create it (username, password twice, 10 characters or more).
@@ -295,6 +307,7 @@ Then, for everyone:
 * `/api/admin/*` accepts that cookie **or** HTTP basic auth, so scripts still
   work: `curl -u user:pass https://sixm.example.com/api/admin/host` (any
   account, or the `.env` login).
+* The sidebar shows which account is signed in; sign out is the link under it.
 * `GET /`, `/api/status`, `/logo` and `/health` need no login.
 * A wrong password is answered after a short deliberate delay, but there is no
   real rate limiting — if the panel is on the public internet, put a proxy in
@@ -323,31 +336,32 @@ The public page and the sign-in page are single-column at that width already.
 | `GET /admin` | login | the admin panel |
 | `POST /api/admin/action` | login | `{"action": "...", "args": [...]}` |
 | `GET /api/admin/config` | login | progress of a background settings save |
-| `GET`/`POST /api/admin/branding` | login | logo, community name, links |
+| `GET`/`POST /api/admin/branding` | login / admin | logo, community name, links, demo login |
 | `GET /api/admin/host` | login | CPU, memory, storage, container usage |
-| `GET`/`POST /api/admin/update` | login | upstream version check, run the update |
-| `GET`/`POST /api/admin/autoupdate` | login | the update schedule (`mode` = `schedule` or `interval`, `interval_hours`) |
+| `GET`/`POST /api/admin/update` | login / admin | upstream version check, run the update |
+| `GET`/`POST /api/admin/autoupdate` | login / admin | the update schedule (`mode` = `schedule` or `interval`, `interval_hours`) |
 | `GET`/`POST /api/admin/dashboard` | login / admin | this panel's own update: status, `{"op": "check"|"update"}` |
 | `GET /api/admin/dashboard/log` | login | log of the dashboard update |
 | `GET`/`POST /api/admin/versions` | login / admin | installed build, the release list and the pin; POST `{tag}` pins and rebuilds |
 | `GET /api/admin/chat?since=` | login | the game's chat (`since` = last seq seen) |
 | `GET /api/admin/console?since=` | login | console output (tail; `since` = line number) |
-| `POST /api/admin/console` | login | `{"command": "..."}` — type into the console |
+| `POST /api/admin/console` | admin | `{"command": "..."}` — type into the console |
 | `GET /api/admin/console/search?q=` | login | search the whole console log file |
 | `GET /api/admin/moderation` | login | bans, whitelist, invitations, refusals |
-| `GET`/`POST /api/admin/restarts` | login | the daily restart schedule |
+| `GET`/`POST /api/admin/restarts` | login / admin | the daily restart schedule |
 | `GET /api/admin/history?q=` | login | known players, playtime, notes |
 | `GET`/`POST /api/admin/users` | admin | accounts and roles |
 | `GET /api/admin/history/visits?key=` | login | one player's visits |
-| `GET`/`POST /api/admin/watchdog` | login | the hang watchdog |
+| `GET`/`POST /api/admin/watchdog` | login / admin | the hang watchdog |
 | `GET`/`POST /api/admin/backups` | admin | snapshots: create, verify, restore, delete, schedule |
 | `GET`/`POST /api/admin/appearance` | login / admin | accent colour, text size, typeface |
-| `POST /api/admin/history` | login | save a player note |
+| `POST /api/admin/history` | moderator | save a player note |
 | `GET /api/admin/activity?limit=` | login | the last actions the panel ran |
-| `GET`/`POST /api/admin/resources` | login | list resources, turn one on or off |
+| `GET`/`POST /api/admin/resources` | login / admin | list resources, turn one on or off |
 | `GET /api/admin/files?path=` | admin | list a folder of the server's data folder |
 | `GET /api/admin/files/read?path=` | admin | one text file from it (.key never) |
 | `GET /api/admin/update/log` | login | log of the running update |
+| `GET`/`POST /api/admin/dev` | admin | resource repository: state, `{"op": "pull"|"check"|"branches"}` or the settings — only with `SIXM_DEV=yes` (404 otherwise) |
 
 ## Console commands it uses
 
@@ -603,10 +617,12 @@ button.
 players connected it sends `restart`, which warns them in game and gives them 30
 seconds (their game reconnects by itself); with nobody on it sends `restart now`,
 which skips a warning there is nobody to see. The reply in the *Last action*
-card says which one ran. They drive the container (`docker start` / `docker stop -t 15`): stop
-is a clean SIGTERM with the 15 second grace, and the console supervisor waits
-and re-attaches by itself when it comes back. Nothing is lost - `server.toml`
-and the rest live in the volume.
+card says which one ran.
+
+**Start server** and **Stop server** drive the container (`docker start` /
+`docker stop -t 15`): stop is a clean SIGTERM with the 15 second grace, and the
+console supervisor waits and re-attaches by itself when it comes back. Nothing
+is lost - `server.toml` and the rest live in the volume.
 
 ## Players: the live list, moderation and history
 
@@ -1034,8 +1050,12 @@ docs/screenshots/                 the images in this README
 companion/stafftools/             optional in-game resource: F3 "ask for help",
                                   private notices and warnings
 data/ (not in git)                the panel's own files: settings.json, activity.json,
-                                  autoupdate.json, restarts.json, players.db,
-                                  users.json, session.key, a logo
+                                  autoupdate.json, restarts.json, watchdog.json,
+                                  backups.json, backups/, dashboard-update.json,
+                                  players.db, users.json, session.key, a logo,
+                                  and - with SIXM_DEV - dev.json and dev-src/;
+                                  dash-restart.sh is the helper a dashboard
+                                  update writes
 .env.example                      configuration reference
 ```
 
