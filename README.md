@@ -342,9 +342,12 @@ Then, for everyone:
 * A successful sign-in sets an `HttpOnly`, `SameSite=Lax` session cookie (7 days,
   `Secure` when the request came over HTTPS). `/admin/logout` clears it and puts
   you back on the public page. Each account has its own session.
-* `/api/admin/*` accepts that cookie **or** HTTP basic auth, so scripts still
-  work: `curl -u user:pass https://sixm.example.com/api/admin/host` (any
-  account, or the `.env` login).
+* `/api/admin/*` accepts that cookie, or an API token: `Authorization: Bearer
+  <token>`, made and revoked on the [Users](#users) tab. Only a hash of the
+  token is stored, so the value is shown once. HTTP basic auth still works
+  for **reads** - `curl -u user:pass https://sixm.example.com/api/admin/host`,
+  any account or the `.env` login - and is refused for anything that changes
+  state: mint a token for those.
 * The sidebar shows which account is signed in; sign out is the link under it.
 * `GET /`, `/api/status`, `/logo` and `/health` need no login.
 * A wrong password is answered after a short deliberate delay, but there is no
@@ -1016,6 +1019,13 @@ Who may sign in to this panel: the account list and the form to add or change
 one. The roles and how the first account and the `.env` login work are in
 [Sign-in and accounts](#sign-in-and-accounts).
 
+**API tokens** are made here too: a label, the account the token acts as (or
+the `.env` login), then *Create token*. The value is shown once - only its
+sha256 is kept, in `data/tokens.json` - and is sent as
+`Authorization: Bearer <token>` on `/api/admin/*`. A token follows its
+account's role, so changing a role or deleting the account changes what the
+token can do at once; *Revoke* stops it immediately.
+
 ## Endpoints
 
 | | | |
@@ -1044,6 +1054,7 @@ one. The roles and how the first account and the `.env` login work are in
 | `GET`/`POST /api/admin/restarts` | login / admin | the daily restart schedule |
 | `GET /api/admin/history?q=` | login | known players, playtime, notes |
 | `GET`/`POST /api/admin/users` | admin | accounts and roles |
+| `GET`/`POST /api/admin/tokens` | admin | API bearer tokens: list, create (shown once), revoke |
 | `GET /api/admin/history/visits?key=` | login | one player's visits |
 | `GET`/`POST /api/admin/watchdog` | login / admin | the hang watchdog |
 | `GET`/`POST /api/admin/backups` | admin | snapshots: create, verify, restore, delete, schedule |
@@ -1149,7 +1160,8 @@ companion/stafftools/             optional in-game resource: F3 "ask for help",
 data/ (not in git)                the panel's own files: settings.json, activity.json,
                                   autoupdate.json, restarts.json, watchdog.json,
                                   backups.json, backups/, dashboard-update.json,
-                                  players.db, users.json, session.key, a logo,
+                                  players.db, users.json, tokens.json, session.key,
+                                  a logo,
                                   and - with SIXM_DEV - dev.json and dev-src/;
                                   dash-restart.sh is the helper a dashboard
                                   update writes
