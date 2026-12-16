@@ -1,9 +1,28 @@
-# SixM Dashboard
+<h1 align="center">SixM Dashboard</h1>
 
-**A public status page and a browser admin panel for a [SixM](https://github.com/traidy2222/sixm) server.**
+<p align="center">
+  <b>A public status page and a browser admin panel for a
+  <a href="https://github.com/traidy2222/sixm">SixM</a> server.</b>
+</p>
 
-[![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-blue)](https://www.python.org/)
-[![No dependencies](https://img.shields.io/badge/dependencies-none-brightgreen)](#requirements)
+<p align="center">
+  <a href="https://demo.vc1hosting.com"><img
+     src="https://img.shields.io/badge/%E2%96%B6%20live%20demo-demo.vc1hosting.com-5b8cff?style=for-the-badge"
+     alt="Live demo: demo.vc1hosting.com"></a>
+  <a href="https://www.python.org/"><img
+     src="https://img.shields.io/badge/python-3.8%2B-3776ab?style=for-the-badge&amp;logo=python&amp;logoColor=white"
+     alt="Python 3.8+"></a>
+  <a href="#requirements"><img
+     src="https://img.shields.io/badge/dependencies-none-31d17f?style=for-the-badge"
+     alt="No dependencies"></a>
+</p>
+
+<p align="center">
+  <a href="https://demo.vc1hosting.com">
+    <img src="docs/screenshots/public.png" width="840"
+         alt="The public status page - click through to the live demo">
+  </a>
+</p>
 
 SixM is GTA VI multiplayer, by [traidy2222](https://github.com/traidy2222/sixm).
 This project is a **wrapper around it, not a replacement** — it bundles none of
@@ -19,8 +38,6 @@ behind it, with a read-only login printed on the page (see
    Browser ──► sixm-dashboard ──► SixM server
               (this project)      (traidy2222/sixm, unmodified)
 ```
-
-![The public status page](docs/screenshots/public.png)
 
 ## Screenshots
 
