@@ -24,7 +24,7 @@
   </a>
 </p>
 
-FasterMP (previously FasterMP) is GTA VI multiplayer, by [traidy2222](https://github.com/traidy2222/FasterMP).
+FasterMP (previously SixM) is GTA VI multiplayer, by [traidy2222](https://github.com/traidy2222/FasterMP).
 This project is a **wrapper around it, not a replacement** — it bundles none of
 FasterMP's code. One Python file sits beside your existing server and gives it a
 web front end: a page your players can look at, and a panel where you configure
@@ -200,7 +200,7 @@ console reader returns at the first timestamped line after a command - without
 ## Install
 
 **1. Have a FasterMP server running.** Follow
-[traidy2222/sixm](https://github.com/traidy2222/FasterMP) — the usual layout is a
+[traidy2222/FasterMP](https://github.com/traidy2222/FasterMP) — the usual layout is a
 clone at `/home/sixm/src` with the container `sixm-server` running from
 `apps/sixm-server/docker/`:
 
@@ -1168,7 +1168,7 @@ data/ (not in git)                the panel's own files: settings.json, activity
 
 ## Credits
 
-* **FasterMP** — [traidy2222/sixm](https://github.com/traidy2222/FasterMP). This project
+* **FasterMP** — [traidy2222/FasterMP](https://github.com/traidy2222/FasterMP). This project
   is a wrapper around it and bundles none of its code.
 * The console and FIFO approach exists because of how FasterMP's console works; see
   `deploy/console-supervisor.sh` for the reasoning in full.
