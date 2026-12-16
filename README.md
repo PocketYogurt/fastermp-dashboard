@@ -272,6 +272,21 @@ address on the public page is taken from the hostname players use.
 > The admin login is a form plus a session cookie, and it is only as private as
 > the connection it travels on — terminate TLS in front of it.
 
+## Hosted instances
+
+`SIXM_HOSTING=yes` in the `.env` is for an instance somebody else runs for you -
+a hosting panel that pins the dashboard version and takes the snapshots.
+
+| | |
+|---|---|
+| **Server settings → Dashboard updates** | not shown; `/api/admin/dashboard` and `/api/admin/dashboard/log` answer 404 |
+| **Server settings → Backups** | not shown; `GET`/`POST /api/admin/backups` answer 404 |
+| Everything else | unchanged: the game server's own updates, restarts, players, console, files, tokens |
+| The daily snapshot | **still runs.** `backups_tick()` reads `data/backups.json`, which is the host's schedule, and copies off-site as before - hiding the card does not stop a backup being taken |
+
+The flag is read on every request, so editing the `.env` needs no restart.
+`HOSTING` (without the prefix) is accepted too.
+
 ## Configuration
 
 Everything is optional except the login. Set it in `.env` (see `.env.example`)
@@ -299,6 +314,7 @@ or as environment variables, which win over the file.
 | `SIXM_SERVER_DATA` | the data folder beside the checkout | the server's data folder (`server.toml`, `resources/`, …) |
 | `SIXM_DEMO` | *(unset = off)* | `yes` puts the **Demo login** card on Branding and prints that login on the public page |
 | `SIXM_DEV` | *(unset = off)* | `yes` adds the **Developers** tab (pull resources from a git repository); admin only, and forces the server's published name to end with ` - Powered by VC1Hosting.com` (in game and on the public page) |
+| `SIXM_HOSTING` | *(unset = off)* | `yes` = a host runs this instance: no **Dashboard updates** or **Backups** card, their endpoints answer 404, the daily snapshot still runs ([Hosted instances](#hosted-instances)) |
 
 If `SIXM_ADMIN_USER` / `SIXM_ADMIN_PASSWORD` are unset the panel answers `503`
 rather than falling open. Change the password in `.env` and it takes effect on
@@ -777,6 +793,8 @@ players for 30 seconds and stops cleanly, so their game reconnects by itself.
   new build, this one only restarts.
 
 ### Backups
+
+Not shown when the instance is **hosted** (`SIXM_HOSTING`, see [Hosted instances](#hosted-instances)): the host's panel takes the snapshots and the dashboard only carries them out.
 
 Snapshots of the server's data directory, under `data/backups/<id>/`: the files
 plus a manifest with a SHA-256 for each of them. Covered: `server.toml`,
