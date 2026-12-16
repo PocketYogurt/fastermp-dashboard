@@ -625,6 +625,28 @@ and typeface (system sans, serif, monospace or rounded). It is stored in
 `settings.json` and applied as a CSS override on every page, so it is one look
 for everyone who signs in - like the logo.
 
+## A public demo: the read-only login on the public page
+
+**Branding → Demo login** takes a username and a password. With both filled, the
+*public* page prints them next to a link to the panel:
+
+> **Live demo** - sign in to the admin panel as `demo` / `…` - view only -
+> **Open the panel →**
+
+Either box empty and the line is not shown at all, so an ordinary deployment
+never has to think about it.
+
+It is only the line of text. The account itself is made on **Users** and should
+be given the **viewer** role, which can read everything and change nothing:
+
+| what a viewer can do | what it cannot |
+|---|---|
+| every page and every read endpoint - status, players, chat, console output, resources, files, history, backups list, the update cards | **every write**: actions (restart, announce, kick, ban, who, world, console commands), server settings, branding, appearance, backups, users, files, resource switches, restarts, the update buttons |
+
+The panel enforces that per request, not in the page: a `viewer` session gets a
+`403 "your role (viewer) cannot do that"` on every one of those endpoints, so
+hiding the buttons would change nothing even if it could be bypassed.
+
 ## Staff tools: private messages and warnings
 
 With the `stafftools` resource running (this repo ships it; install it into the
