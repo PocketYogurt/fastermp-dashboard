@@ -938,10 +938,10 @@ resource will not start, the message says so with the server's own reason
   a resource created before you assume it is gone (a pulled framework may keep a
   database under `data/`).
 * A real example that works as-is: `https://github.com/xel-framework/xel` with
-  **Folder** `resources` — ten `xel_*` resources, all start, and the clone of
-  the repo at a depth of 1 is a couple of seconds. Two of its resources talk to
-  the platform: `xel_chat` says the built-in `chat` also runs (two chat boxes)
-  until `chat` is stopped and set `autostart = false`.
+  **Folder** `resources` — ten `xel_*` resources, all of them start, and the
+  whole pull (clone, copy, ten restarts) takes about six seconds. Two of its
+  resources talk to the platform: `xel_chat` says the built-in `chat` also runs
+  (two chat boxes) until `chat` is stopped and set `autostart = false`.
 
 ## Branding
 
