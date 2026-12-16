@@ -72,6 +72,10 @@ the server from a browser instead of a terminal.
   * **upstream updates** — check, update, and a schedule for automatic updates
   * **daily restarts** — up to 12 times a day, announced in game
   * **admin tags** — the tag admins show in chat and on nameplates
+  * **client builds** — build 193's `same_build`: only games on the server's
+    own build get in (off: `min_build` / `old_builds` decide)
+  * **free roam and network** — build 193's `wanted`, `idle_heartbeat` and
+    `compact_voice` switches
   * **backups** — snapshots of the server's data, verify and restore
 * **World** — traffic and pedestrian density, time, weather, ambient on/off
 * **Resources** — every resource in the server's folder, its live status, an
@@ -706,6 +710,30 @@ releases — newest first, each `build N — p11.NNN (date)` — plus
   `no such release p11.99999`, and the build shown for it is read from that
   tag's own `crates/larp-net/src/lib.rs`, not from the tree that happens to be
   checked out.
+
+## Server settings added by build 193
+
+Build 193 (p11.198) changed who may join and added three switches. None of them
+breaks the panel — the console formats and `resources --json` are unchanged —
+but four `server.toml` booleans are new and are read at boot, so they are on
+**Server settings**, each card with one Save that writes the file and restarts
+the server the way the *Server details* card does:
+
+| Setting | server.toml | Default | What it does |
+|---|---|---|---|
+| **Only this build** | `same_build` | `true` | only games on the server's own build get in; another build is refused, updates itself to this one and joins again. Off lets other builds in, and `min_build` / `old_builds` decide who is warned or refused (setting `min_build` turns `same_build` off by itself) |
+| **Wanted levels** | `wanted` | `true` | free roam police and stars; off, the police never come |
+| **Idle heartbeat** | `idle_heartbeat` | `true` | a player standing still is passed on 4–5 times a second instead of about 20 |
+| **Compact voice** | `compact_voice` | `true` | games that decode Opus get only the Opus part of each voice frame |
+
+* The **Client builds** card also shows the installed build, so the rule and the
+  number it applies to are in one place.
+* With `same_build` on, a player on the old build sees the server's refusal in
+  the console (`refused: This server runs SixM build 193, yours is build 192…`);
+  the game then changes build and rejoins by itself.
+* `min_build` and `old_builds` are not editable from the panel — they only
+  matter with **Only this build** off, and the card says so; edit them in the
+  file (or the Files tab) when you need them.
 
 ## Automatic updates
 
