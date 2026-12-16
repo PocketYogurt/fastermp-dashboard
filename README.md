@@ -452,6 +452,56 @@ that was put there outside the panel (or deleted) shows up with its live
 status. It is `POST /api/admin/resources` with `{"op": "refresh"}`. With the
 server down it only re-reads the inventory on disk.
 
+## Developers: pull resources from a git repository
+
+For resource development: point the panel at a git repository, pick a branch,
+and a **Pull** copies the resource folders out of it into the server's
+`resources` folder. Push to the repository, press Pull — nothing to upload by
+hand. Off unless the instance asks for it:
+
+```bash
+SIXM_DEV=yes        # in the .env. Absent / no: the Developers tab does not exist
+```
+
+The tab is **admin only** (it reads and writes a git checkout), and without the
+flag the endpoints answer 404 and the tab is not in the served page at all.
+
+| field | what it is |
+|---|---|
+| **Repository** | `https://…` (or `git@…`). A clone of it lives in `<data dir>/dev-src` |
+| **Branch** | the branch to follow; blank means the repository's own default. **List branches** asks the remote |
+| **Folder** | where the resource folders are inside the repo; blank means the repository root |
+| **Token** | optional, for a private repository. Stored in `dev.json` (0600) and never sent back to the page — the box says one is saved. **Forget token** removes it |
+
+A folder counts as a resource when it has a `resource.toml` (or a
+`fxmanifest.lua` / `__resource.lua`) inside it — the same rule the Resources
+tab uses.
+
+**Pull** does the whole cycle: fetch, check out the branch (a hard reset to the
+remote — the repository is the source of truth), copy every resource folder
+over the one in `resources/`, then tell the server to re-read the folder and
+restart the resources it actually changed. A resource the repository no longer
+has is removed from the server too. What changed is in the toast and in *Last
+pull*: `main @ 1cb6fcf - 2 resources (updated devtest, same devtest2)`. If a
+resource will not start, the message says so with the server's own reason
+(`did not start - devbad: resource.toml: TOML parse error …`).
+
+`GET /api/admin/dev` is the state, `POST /api/admin/dev` takes
+`{"op": "pull"}`, `{"op": "check"}`, `{"op": "branches"}`, or the settings
+(`repo`, `branch`, `subdir`, `token`, `clear_token`).
+
+* **Check for updates**, and a check every 10 minutes in the scheduler: asks
+  the remote for the branch head and counts what is missing
+  (`Update available (2 commits)`). A commit on the branch therefore also shows
+  up without pressing anything.
+* Changing the repository or the branch forgets the old copy and the old
+  `installed` list.
+* A pull replaces the folder, so a local edit to a pulled resource is lost —
+  that is deliberate: make the change in the repository.
+* `resource.toml` accepts only its own keys (`description`, `version`,
+  `server_scripts`, `client_scripts`, `files`, `ui_page`, `autostart`,
+  `voice`): an unknown one is a parse error and the resource will not start.
+
 ## Server files
 
 The **Files** tab is a file manager over the server's data folder — what the
