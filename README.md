@@ -862,9 +862,8 @@ proof has to come before it.
 Why that order:
 
 * **A push is only a copy.** `origin` is the repository this checkout came
-  from, on another host. Pushing first
-  would mean testing the same file on the same host anyway, just with unproven
-  code already on the remote.
+  from, on another host. Pushing first would mean testing the same file on
+  the same host anyway, just with unproven code already on the remote.
 * **The working tree is the deployment.** A commit is exactly the bytes that
   were run and checked, which is what makes the history worth reading — a
   message like "validated against the loader rules" was written after a bad
@@ -882,6 +881,12 @@ Two cases that get said out loud rather than assumed:
 * After any `git pull` in this directory, check `HEAD` against `origin/main`
   before believing the running code is the new code. A stale checkout has
   already been built once under the impression a fix was in.
+* If this checkout pushes to a **different remote than it fetches from** —
+  a private copy that mirrors to a public one — `git push` goes to the push
+  target and `origin/main` only catches up when the mirror runs. Check the
+  commit reached `origin/main`; do not assume the push was the last step.
+  And keep branches you would not publish out of that copy: a mirror
+  copies **every** branch, not just the default one.
 
 The same applies before cloning for a second instance: if
 `origin/main..main` is not empty, push first.
