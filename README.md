@@ -796,7 +796,31 @@ plus a manifest with a SHA-256 for each of them. Covered: `server.toml`,
   At the time the server is announced, stopped, snapshotted and started again.
 
 A snapshot contains the server key, so `data/backups/` is mode `0700`. Keep a
-copy off the machine as well.
+copy off the machine as well - see the next section.
+
+### Off-site copy
+
+With `SIXM_BACKUP_SMB` set, every snapshot is also packed to one `.tar.gz`
+(the folder and its manifest) and copied over SMB/CIFS with `smbclient`, into a
+per-instance subfolder of that share:
+
+```
+SIXM_BACKUP_SMB=//192.168.1.203/lanstorage_01/Media/VC1Hosting/Instance Backups
+SIXM_BACKUP_SMB_NAME=myserver        # default: the folder above this checkout
+# SIXM_BACKUP_SMB_USER=user         # only if the share needs a login
+# SIXM_BACKUP_SMB_PASSWORD=secret
+```
+
+* The archive name is `<name>-<snapshot id>.tar.gz`, so it sorts by time.
+* After the `put` the archive is **read back off the share and re-hashed**: a
+  copy that did not arrive whole is reported as a failure, not assumed good.
+* The result goes into `backups.json` and is shown in the Backups card
+  (**Off-site copy** / **Last off-site**) and in `/api/status` under `backup`,
+  so the instance panel can show it per server.
+* The daily run pushes right after a successful snapshot; **Create snapshot
+  now** does too. `POST /api/admin/backups {"op": "offsite"}` re-pushes the
+  newest snapshot by hand (add `"id"` to pick one).
+* Old archives on the share are not deleted by the panel - prune them there.
 
 ## World
 
@@ -1057,7 +1081,7 @@ token can do at once; *Revoke* stops it immediately.
 | `GET`/`POST /api/admin/tokens` | admin | API bearer tokens: list, create (shown once), revoke |
 | `GET /api/admin/history/visits?key=` | login | one player's visits |
 | `GET`/`POST /api/admin/watchdog` | login / admin | the hang watchdog |
-| `GET`/`POST /api/admin/backups` | admin | snapshots: create, verify, restore, delete, schedule |
+| `GET`/`POST /api/admin/backups` | admin | snapshots: create, verify, restore, delete, schedule, offsite |
 | `GET`/`POST /api/admin/appearance` | login / admin | accent colour, text size, typeface |
 | `POST /api/admin/history` | moderator | save a player note |
 | `GET /api/admin/activity?limit=` | login | the last actions the panel ran |
