@@ -776,7 +776,7 @@ set or while the dashboard checkout has uncommitted changes (in both cases
 there is an update it must not take). Clicking opens **Server settings**, scrolls
 straight to that card and gives it a brief outline - on a phone it also closes
 the menu drawer on the way. The dashboard check re-runs on a five-minute timer
-while the panel is open, so a new dashboard commit shows up on its own.
+while the panel is open, so a new dashboard commit is noticed on its own.
 
 On **Server settings**, under *Automatic server updates*: **Run** picks between two
 schedules — *at a time of day* (a clock time plus which days) and *every so
