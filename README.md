@@ -480,7 +480,10 @@ tab uses.
 **Pull** does the whole cycle: fetch, check out the branch (a hard reset to the
 remote — the repository is the source of truth), copy every resource folder
 over the one in `resources/`, then tell the server to re-read the folder and
-restart the resources it actually changed. A resource the repository no longer
+restart the resources it actually changed. A resource whose `resource.toml`
+says `autostart = false` is **left off** unless it was already running — a
+template folder is not loaded just because it was pulled
+(`…; left off - xel_template (autostart = false)`). A resource the repository no longer
 has is removed from the server too. What changed is in the toast and in *Last
 pull*: `main @ 1cb6fcf - 2 resources (updated devtest, same devtest2)`. If a
 resource will not start, the message says so with the server's own reason
@@ -494,13 +497,22 @@ resource will not start, the message says so with the server's own reason
   the remote for the branch head and counts what is missing
   (`Update available (2 commits)`). A commit on the branch therefore also shows
   up without pressing anything.
-* Changing the repository or the branch forgets the old copy and the old
-  `installed` list.
+* Changing the repository or the branch forgets the old copy, the old
+  `installed` list and the last-pull line (they belonged to what was replaced).
 * A pull replaces the folder, so a local edit to a pulled resource is lost —
   that is deliberate: make the change in the repository.
 * `resource.toml` accepts only its own keys (`description`, `version`,
   `server_scripts`, `client_scripts`, `files`, `ui_page`, `autostart`,
   `voice`): an unknown one is a parse error and the resource will not start.
+* A resource can write **outside its own folder** — into the server's data
+  folder (`data/…`) — and a removal only takes `resources/<name>`. Check what
+  a resource created before you assume it is gone (a pulled framework may keep a
+  database under `data/`).
+* A real example that works as-is: `https://github.com/xel-framework/xel` with
+  **Folder** `resources` — ten `xel_*` resources, all start, and the clone of
+  the repo at a depth of 1 is a couple of seconds. Two of its resources talk to
+  the platform: `xel_chat` says the built-in `chat` also runs (two chat boxes)
+  until `chat` is stopped and set `autostart = false`.
 
 ## Server files
 
