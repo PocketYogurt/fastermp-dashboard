@@ -298,7 +298,7 @@ or as environment variables, which win over the file.
 | `SIXM_GAME_PORT` | `30120` | game port, shown to players |
 | `SIXM_SERVER_DATA` | the data folder beside the checkout | the server's data folder (`server.toml`, `resources/`, …) |
 | `SIXM_DEMO` | *(unset = off)* | `yes` puts the **Demo login** card on Branding and prints that login on the public page |
-| `SIXM_DEV` | *(unset = off)* | `yes` adds the **Developers** tab (pull resources from a git repository); admin only |
+| `SIXM_DEV` | *(unset = off)* | `yes` adds the **Developers** tab (pull resources from a git repository); admin only, and pins the public server name to end with ` - Powered by VC1Hosting.com` |
 
 If `SIXM_ADMIN_USER` / `SIXM_ADMIN_PASSWORD` are unset the panel answers `503`
 rather than falling open. Change the password in `.env` and it takes effect on
@@ -895,6 +895,16 @@ SIXM_DEV=yes        # in the .env. Absent / no: the Developers tab does not exis
 The tab is **admin only** (it reads and writes a git checkout), and without the
 flag the endpoints answer 404 and the tab is not in the served page at all.
 
+The same flag puts a credit on the server title: with `SIXM_DEV=yes` the
+public page prints the name as
+`<name> - Powered by VC1Hosting.com`, whatever `server.toml` says. It is
+added where the page is built, so nothing is written to `server.toml`, the
+**Name** field on Server settings keeps showing (and saving) the operator's
+own name, and the panel says so in that card. `GET /api/status` reports
+both: `name` is the plain server.toml value and `public_name` is what the
+public page shows. Unset / `no` and no credit is added, the name is exactly
+what the operator set.
+
 | field | what it is |
 |---|---|
 | **Repository** | `https://…` (or `git@…`). A clone of it lives in `<data dir>/dev-src` |
@@ -1005,7 +1015,7 @@ one. The roles and how the first account and the `.env` login work are in
 | | | |
 |---|---|---|
 | `GET /` | public | the status page |
-| `GET /api/status` | public | the same data as JSON |
+| `GET /api/status` | public | the same data as JSON; `public_name` is the credited title when `SIXM_DEV=yes` |
 | `GET /logo` | public | the uploaded logo |
 | `GET /health` | public | `{"ok": true}` |
 | `GET`/`POST /admin/login` | public | sign-in form |
