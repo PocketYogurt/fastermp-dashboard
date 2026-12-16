@@ -967,7 +967,8 @@ page - plus, on an instance with `SIXM_DEMO=yes`, the demo login printed there.
 ### Appearance
 
 **Branding → Appearance** sets the panel's accent colour, text size (13-18 px)
-and typeface (system sans, serif, monospace or rounded). It is stored in
+and typeface (Outfit, system sans, serif, monospace or rounded); **Defaults**
+puts back the dusk theme - teal `#2fe6d2`, 15 px, Outfit. It is stored in
 `settings.json` and applied as a CSS override on every page, so it is one look
 for everyone who signs in - like the logo.
 
