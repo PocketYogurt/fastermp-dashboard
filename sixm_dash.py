@@ -5833,6 +5833,16 @@ def _route_build(rev):
     return int(m.group(1)) if m else None
 
 
+def _route_live_names():
+    """Resource folders this instance has on disk."""
+    try:
+        names = os.listdir(os.path.join(SERVER_DATA, "resources"))
+    except OSError:
+        return set()
+    return {n for n in names if RES_NAME_RE.match(n)
+            and os.path.isdir(os.path.join(SERVER_DATA, "resources", n))}
+
+
 def _route_bundled_names():
     """Resource names this instance's own .bundled.json says it manages.
 
@@ -6023,6 +6033,17 @@ def upgrade_route(installed=None, target=None):
     # operator added by hand is ever named here)
     gone = ((old_def - new_def) | _route_removed_resources(installed, target)
             | _route_bundled_names())
+    # a resource the release notes name as no longer shipped, and that this
+    # instance still has: the diff cannot see one that was added and removed
+    # inside the same range (jobs, garage and progress came and went between
+    # 193 and 194), and a fresh 193 server has no .bundled.json entry for it
+    live = _route_live_names()
+    notes = _route_host_notes(target)
+    for name in live:
+        if name in shipped or name in gone or not notes:
+            continue
+        if re.search(r"\b%s\b" % re.escape(name), notes, re.I):
+            gone.add(name)
     out["dropped"] = sorted(n for n in gone if n not in shipped)
     out["added"] = sorted(new_def - old_def)
     out["optional"] = sorted(_route_optional(target) - _route_optional(installed))
