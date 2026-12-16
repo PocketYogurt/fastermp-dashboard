@@ -808,8 +808,8 @@ card also shows a *dashboard update is available* notice in the sidebar.
   **`dash-start.sh`** — the same script that started it (`SIXM_DASH_START`, else
   `dash-start.sh` in the app directory, else `deploy/dash-start.sh`). The
   helper's command line does not contain the dashboard's path, so the
-  instance-scoped `pgrep -f` guards still work (the trap in
-  [docs/instances.md](docs/instances.md)).
+  instance-scoped `pgrep -f` guards still work (a start script that greps a
+  global pattern finds another instance's process instead).
 * **A dirty checkout is refused**, not overwritten: uncommitted changes to
   tracked files stop the update with a message. Local commits (`ahead` of
   `origin/main`) are fine — `--ff-only` only ever moves forward.
@@ -861,7 +861,8 @@ proof has to come before it.
 
 Why that order:
 
-* **A push is only a copy.** `origin` is Gitea on another host. Pushing first
+* **A push is only a copy.** `origin` is the repository this checkout came
+  from, on another host. Pushing first
   would mean testing the same file on the same host anyway, just with unproven
   code already on the remote.
 * **The working tree is the deployment.** A commit is exactly the bytes that
@@ -882,8 +883,8 @@ Two cases that get said out loud rather than assumed:
   before believing the running code is the new code. A stale checkout has
   already been built once under the impression a fix was in.
 
-`docs/instances.md` says the same thing from the other side: before cloning for
-a second instance, if `origin/main..main` is not empty, push first.
+The same applies before cloning for a second instance: if
+`origin/main..main` is not empty, push first.
 
 ## Files
 
