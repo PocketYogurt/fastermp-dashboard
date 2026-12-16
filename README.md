@@ -667,6 +667,52 @@ of these keys written to a build 193 server stops it starting.
   `passive`, `sprint` — which the **Resources** tab picks up from disk like the
   rest; nothing in the panel had to change for them.
 
+### Upgrade routes (a build change)
+
+A release that changes the **build number** can bring what a rebuild alone does
+not: default resources the new build no longer ships, an optional resource to
+opt into, a migration script that has to run on the *stopped* server, new
+`server.toml` keys. The **FasterMP server updates** card reads all of that from
+the target commit (`git show`, so it is known before the checkout moves) and
+shows it as an **Upgrade route**:
+
+| what the route reports | read from |
+|---|---|
+| resources no longer shipped | the diff of `apps/sixm-server/resources/`, the two `DEFAULT_RESOURCES` lists, the instance's own `resources/.bundled.json`, and the release notes' *For hosts* paragraph |
+| migration scripts | `tools/stage_*.py` added or changed between the two commits |
+| optional resources | new folders under `apps/sixm-server/optional/` |
+| new settings | fields of the `Config` struct the panel does not already know |
+| upstream's own words | the `## For hosts` section of `.github/release-notes.md` |
+
+**193 → 194** reads: drops `garage`, `jobs`, `progress`; needs
+`tools/stage_online.py`; optional `online`; new defaults `crews`, `events`,
+`passive`, `sprint`.
+
+What it changes in the panel:
+
+* The **Update** button says **Review upgrade** and stays disabled until
+  *I have read this and want to upgrade* is ticked; then it says **Start
+  upgrade**. The POST carries the route's id as `ack`, and the panel refuses an
+  update whose route was not acknowledged (`review_required`).
+* When the route names a migration script, acking is not enough: **Prepare
+  upgrade** has to run first. It stops the server, runs the script **from the
+  target commit** (the 193 checkout has no such file) with the resources folder
+  and a new backup folder beside the data, moves the legacy folders out of
+  `resources/` into that backup, and starts the server again. A failure starts
+  the server back up and says why.
+* **Automatic server updates hold** on a route that needs review - they record
+  `held for review (build 194): drops garage, jobs, progress; needs
+  stage_online.py` instead of rebuilding. A pin that lands on such a release
+  waits for the same review.
+* After the rebuild an **Upgrade finished** card lists what is still to do:
+  disable resources the new build no longer ships, or a migration that was
+  skipped (once `online` has started it will not import the old XP - its import
+  slot is already armed as `empty`).
+
+A hop that does not change the build is not a route: the same facts are still
+reported as follow-ups, but nothing blocks the update, which is what keeps
+automatic updates moving once the build is current.
+
 ### Server version
 
 The server is built from the git checkout (`SIXM_SRC_DIR`), so *which version*
@@ -1151,6 +1197,7 @@ token can do at once; *Revoke* stops it immediately.
 | `GET`/`POST /api/admin/branding` | login / admin | logo, community name, links, demo login |
 | `GET /api/admin/host` | login | CPU, memory, storage, container usage |
 | `GET`/`POST /api/admin/update` | login / admin | upstream version check, run the update |
+| `POST /api/admin/upgrade` | admin | the upgrade route: `{"op": "prepare"}` runs the migration on the stopped server, `{"op": "handled", "what": ...}` clears a follow-up |
 | `GET`/`POST /api/admin/autoupdate` | login / admin | the update schedule (`mode` = `schedule` or `interval`, `interval_hours`) |
 | `GET`/`POST /api/admin/dashboard` | login / admin | this panel's own update: status, `{"op": "check"|"update"}` |
 | `GET /api/admin/dashboard/log` | login | log of the dashboard update |
