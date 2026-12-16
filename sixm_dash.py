@@ -3749,9 +3749,13 @@ def render_login(error="", setup=False):
     return page
 
 
-def render_page(template):
+def render_page(template, user=None):
     """Fill a page template in. Both pages get the same branding, so the public
-    page and the panel can never disagree about the logo or the links."""
+    page and the panel can never disagree about the logo or the links.
+
+    `user` is the account that is signed in; the panel shows it in the sidebar.
+    It used to be filled from the .env login instead, which is the wrong name
+    whenever somebody else is signed in (a viewer saw "signed in as admin")."""
     name, desc = read_toml_name()
     settings = load_settings()
     brand = branding_payload()
@@ -3778,7 +3782,8 @@ def render_page(template):
     page = page.replace("__TAGLINE__", html.escape(settings["tagline"] or ""))
     page = page.replace("__LOGO__", logo)
     page = page.replace("__LINKS__", links)
-    page = page.replace("__USER__", html.escape(load_credentials()[0] or ""))
+    page = page.replace("__USER__", html.escape(
+        user if user is not None else (load_credentials()[0] or "")))
     return page
 
 
@@ -5200,7 +5205,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/":
             self._send(200, render_page(PUBLIC_HTML), "text/html; charset=utf-8")
         elif path == "/admin":
-            self._send(200, render_page(ADMIN_HTML), "text/html; charset=utf-8")
+            self._send(200, render_page(ADMIN_HTML, getattr(self, "user", "")),
+                       "text/html; charset=utf-8")
         elif path == "/admin/login":
             if session_from_cookie(self.headers.get("Cookie")):
                 self._redirect("/admin")
