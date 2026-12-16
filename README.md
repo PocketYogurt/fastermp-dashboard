@@ -11,6 +11,10 @@ SixM's code. One Python file sits beside your existing server and gives it a
 web front end: a page your players can look at, and a panel where you configure
 the server from a browser instead of a terminal.
 
+**Live demo:** <https://demo.vc1hosting.com> — the public page, and the panel
+behind it, with a read-only login printed on the page (see
+[Demo login](#demo-login)).
+
 ```
    Browser ──► sixm-dashboard ──► SixM server
               (this project)      (traidy2222/sixm, unmodified)
