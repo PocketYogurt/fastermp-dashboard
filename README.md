@@ -592,7 +592,7 @@ section of their own below.
 ### Admin tags
 
 Build 192 can show a tag in front of an admin's name in chat and on their
-nameplate, as `[Admin] Ann: hi`. **Server settings → Admin tags** sets where that
+nameplate, as `[Admin] Ann: hi`. **Admins → Admin tag** sets where that
 starts for every admin (`[admin_tag]` in `server.toml`):
 
 | Setting | `server.toml` | What it does |
@@ -617,9 +617,9 @@ badge in front of the name, so the name stays the name.
 
 Build 193 (p11.198) changed who may join and added three switches. None of them
 breaks the panel — the console formats and `resources --json` are unchanged —
-but four `server.toml` booleans are new and are read at boot, so they are on
-**Server settings**, each card with one Save that writes the file and restarts
-the server the way the *Server details* card does:
+but four `server.toml` booleans are new and are read at boot. Each is on the
+tab it belongs to, with one Save that writes the file and restarts the server
+the way the *Server details* card does:
 
 | Setting | server.toml | Default | What it does |
 |---|---|---|---|
@@ -627,6 +627,10 @@ the server the way the *Server details* card does:
 | **Wanted levels** | `wanted` | `true` | free roam police and stars; off, the police never come |
 | **Idle heartbeat** | `idle_heartbeat` | `true` | a player standing still is passed on 4–5 times a second instead of about 20 |
 | **Compact voice** | `compact_voice` | `true` | games that decode Opus get only the Opus part of each voice frame |
+
+**Where they are:** **Only this build** is on *Server settings → Client builds*,
+**Idle heartbeat** and **Compact voice** are on *Server settings → Network*, and
+**Wanted levels** is on *World → Free roam*.
 
 * The **Client builds** card also shows the installed build, so the rule and the
   number it applies to are in one place.
@@ -641,20 +645,19 @@ the server the way the *Server details* card does:
 
 Build 194 (p11.199) added an optional resource, an empty-world mode, the budget
 for files a server sends to a game, and who may use the F9 console's tools.
-They are on **Server settings** in one **Build 194** card with one Save, which
-writes `server.toml` and restarts the server the way the other cards do.
+Each is on the tab it belongs to:
 
-The card is hidden while the installed build is older than 194, and the save is
-refused whatever the page shows: FasterMP parses `server.toml` strictly, so one
-of these keys written to a build 193 server stops it starting.
+| Setting | Where | server.toml | Default | What it does |
+|---|---|---|---|---|
+| **FasterMP Online** | *Resources → Optional resources* | `optional = ["online"]` | off | wallet, levels, jobs, a car dealer and garage, daily tasks. The resource is only copied to `resources/online` and started when this is on |
+| **Empty world** | *World → Free roam* | `empty_world` | `false` | free roam with the built-in map icons hidden. Also turns the story entry of the server listing off, and stops the default resources being updated while it is set |
+| **Stream per player** | *Server settings → Network* | `stream_player_kib` | `512` | KiB of the files a server sends (textures) that one player may hold |
+| **Stream, server** | *Server settings → Network* | `stream_server_kib` | `4096` | KiB in total across every player |
+| **F9 console** (cars / people / moves / code / tests) | *Admins → F9 console* | `[console]` | `all` | who may use each family of the F9 console's tools: every player, admins only (`admins.txt`), or nobody. `cars` is car, share, directcars, drop; `people` is spawn, clone, walker, find, walk, stop, obey, health, del; `moves` is the server's own `tp` and `spawnpoint`; `code` is eval, execute, nui press; `tests` is loopback, fakelook, marker, notice |
 
-| Setting | server.toml | Default | What it does |
-|---|---|---|---|
-| **FasterMP Online** | `optional = ["online"]` | off | wallet, jobs, car dealer and garage, XP and levels, daily tasks, `/top`. The optional resource is only copied to `resources/online` and started when this is on |
-| **Empty world** | `empty_world` | `false` | free roam with the built-in map icons hidden. Also turns the story entry of the server listing off, and stops the default resources being updated while it is set |
-| **Stream per player** | `stream_player_kib` | `512` | KiB of the files a server sends (textures) that one player may hold |
-| **Stream, server** | `stream_server_kib` | `4096` | KiB in total across every player |
-| **F9 console: cars / people / moves / code / tests** | `[console]` | `all` | who may use each family of the F9 console's tools: every player, admins only (`admins.txt`), or nobody. `cars` is car, share, directcars, drop; `people` is spawn, clone, walker, find, walk, stop, obey, health, del; `moves` is the server's own `tp` and `spawnpoint`; `code` is eval, execute, nui press; `tests` is loopback, fakelook, marker, notice |
+Those cards and fields are hidden while the installed build is older than 194,
+and the save is refused whatever the page shows: FasterMP parses `server.toml`
+strictly, so one of these keys written to a build 193 server stops it starting.
 
 * Every one of them is read at boot, so **Save** restarts the server.
 * Turned on, **FasterMP Online** is copied in and started at the next boot and
