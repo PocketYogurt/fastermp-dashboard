@@ -298,7 +298,7 @@ or as environment variables, which win over the file.
 | `SIXM_GAME_PORT` | `30120` | game port, shown to players |
 | `SIXM_SERVER_DATA` | the data folder beside the checkout | the server's data folder (`server.toml`, `resources/`, …) |
 | `SIXM_DEMO` | *(unset = off)* | `yes` puts the **Demo login** card on Branding and prints that login on the public page |
-| `SIXM_DEV` | *(unset = off)* | `yes` adds the **Developers** tab (pull resources from a git repository); admin only, and pins the public server name to end with ` - Powered by VC1Hosting.com` |
+| `SIXM_DEV` | *(unset = off)* | `yes` adds the **Developers** tab (pull resources from a git repository); admin only, and forces the server's published name to end with ` - Powered by VC1Hosting.com` (in game and on the public page) |
 
 If `SIXM_ADMIN_USER` / `SIXM_ADMIN_PASSWORD` are unset the panel answers `503`
 rather than falling open. Change the password in `.env` and it takes effect on
@@ -896,14 +896,19 @@ The tab is **admin only** (it reads and writes a git checkout), and without the
 flag the endpoints answer 404 and the tab is not in the served page at all.
 
 The same flag puts a credit on the server title: with `SIXM_DEV=yes` the
-public page prints the name as
-`<name> - Powered by VC1Hosting.com`, whatever `server.toml` says. It is
-added where the page is built, so nothing is written to `server.toml`, the
-**Name** field on Server settings keeps showing (and saving) the operator's
-own name, and the panel says so in that card. `GET /api/status` reports
-both: `name` is the plain server.toml value and `public_name` is what the
-public page shows. Unset / `no` and no credit is added, the name is exactly
-what the operator set.
+server is published as `<name> - Powered by VC1Hosting.com` — in the game's
+server browser and on the public page. The game advertises the name from
+`[list] name` in `server.toml` and reads it at boot, so the credit has to
+sit in that file: the panel writes it in and restarts the server once when
+the flag and the file disagree, and takes it back out again when the flag
+goes off (both are announced in game and logged as `name credit: …`).
+
+The **Name** field on Server settings is still the operator's own name —
+the panel shows and saves the bare name and adds the credit on the way
+into the file, so it never has to be typed and never appears twice; the
+card says so while the flag is on. `GET /api/status` reports both: `name`
+is the operator's own name and `public_name` is the published title.
+Unset / `no` and the name is exactly what the operator set.
 
 | field | what it is |
 |---|---|
@@ -1015,7 +1020,7 @@ one. The roles and how the first account and the `.env` login work are in
 | | | |
 |---|---|---|
 | `GET /` | public | the status page |
-| `GET /api/status` | public | the same data as JSON; `public_name` is the credited title when `SIXM_DEV=yes` |
+| `GET /api/status` | public | the same data as JSON; `name` is the operator's own name and `public_name` the published one (credited when `SIXM_DEV=yes`) |
 | `GET /logo` | public | the uploaded logo |
 | `GET /health` | public | `{"ok": true}` |
 | `GET`/`POST /admin/login` | public | sign-in form |
