@@ -238,6 +238,7 @@ or as environment variables, which win over the file.
 | `SIXM_BUILD_FILE` | `$SIXM_SRC_DIR/crates/larp-net/src/lib.rs` | where the build number lives |
 | `SIXM_UPDATE_SCRIPT` | `$SIXM_APP_DIR/update.sh` | what the Updates button runs |
 | `SIXM_VERSION_FILE` | `$SIXM_APP_DIR/version` | the release pin `update.sh` reads: a tag, or empty for latest |
+| `SIXM_DASH_START` | first of `$SIXM_APP_DIR/dash-start.sh`, `deploy/dash-start.sh` | the start script a dashboard update re-runs |
 | `SIXM_RESOURCES_DIR` | `resources` beside `server.toml` | the folder the Resources tab lists |
 | `SIXM_DATA_DIR` | `data` beside the script | the panel's own data: branding, activity, schedules, `players.db` |
 | `SIXM_LISTEN_HOST` | `0.0.0.0` | address to listen on |
@@ -319,6 +320,8 @@ The public page and the sign-in page are single-column at that width already.
 | `GET /api/admin/host` | login | CPU, memory, storage, container usage |
 | `GET`/`POST /api/admin/update` | login | upstream version check, run the update |
 | `GET`/`POST /api/admin/autoupdate` | login | the update schedule (`mode` = `schedule` or `interval`, `interval_hours`) |
+| `GET`/`POST /api/admin/dashboard` | login / admin | this panel's own update: status, `{"op": "check"|"update"}` |
+| `GET /api/admin/dashboard/log` | login | log of the dashboard update |
 | `GET`/`POST /api/admin/versions` | login / admin | installed build, the release list and the pin; POST `{tag}` pins and rebuilds |
 | `GET /api/admin/chat?since=` | login | the game's chat (`since` = last seq seen) |
 | `GET /api/admin/console?since=` | login | console output (tail; `since` = line number) |
@@ -782,6 +785,44 @@ starts. There is no second code path.
 The server's own restart message tells players the game reconnects by itself, so
 a scheduled update at 04:00 is a normal SixM restart — players who are on are
 dropped briefly and rejoin.
+
+## Dashboard updates
+
+The panel is a git checkout of this repository, so it can update itself the
+same way the SixM server does — on **Server settings**, the *Dashboard updates*
+card also shows a *dashboard update is available* notice in the sidebar.
+
+| | |
+|---|---|
+| **Installed** | the commit this panel runs (`git rev-parse --short HEAD`) |
+| **Upstream** | the newest commit on `origin/main` of this repository |
+| **Status** | `Up to date`, `Update available (N commits)`, `checking...`, or the error |
+| **Last update** | from → to and when, read from `data/dashboard-update.json` |
+| **Update dashboard** | pulls `origin/main` and restarts the panel |
+
+* **Updating restarts the panel only** — about two seconds. The game server is
+  not restarted and no player is dropped: the container keeps running, only
+  this process goes away and comes back on the new code.
+* It is one `git fetch` + `git merge --ff-only` of this checkout, then a
+  detached helper kills this process by PID and runs the instance's
+  **`dash-start.sh`** — the same script that started it (`SIXM_DASH_START`, else
+  `dash-start.sh` in the app directory, else `deploy/dash-start.sh`). The
+  helper's command line does not contain the dashboard's path, so the
+  instance-scoped `pgrep -f` guards still work (the trap in
+  [docs/instances.md](docs/instances.md)).
+* **A dirty checkout is refused**, not overwritten: uncommitted changes to
+  tracked files stop the update with a message. Local commits (`ahead` of
+  `origin/main`) are fine — `--ff-only` only ever moves forward.
+* **Each instance updates itself from its own panel.** Every instance has its
+  own clone, so there is no shared state and no central trigger: an update
+  pushed to this repository shows up on each panel's next check.
+* The check runs on demand (**Check for updates**) and at most every 5 minutes
+  otherwise (a page left open keeps it current).
+* If the panel does not come back after an update, look in `dash.log` — the
+  restart helper appends one line there — and run `dash-start.sh` by hand.
+* API: `GET /api/admin/dashboard` (status), `GET /api/admin/dashboard/log`,
+  `POST /api/admin/dashboard` with `{"op": "check"}` or `{"op": "update"}`
+  (admin).
 
 ## Troubleshooting
 
