@@ -5742,7 +5742,11 @@ class Handler(BaseHTTPRequestHandler):
             # forget the session, then back to the public page - no dialog
             self._redirect("/", cookie=self._secure_cookie("", 0))
         elif path == "/api/status":
-            self._send(200, json.dumps(status_payload()))
+            # Public data, and other pages (the vc1hosting.com site) read it
+            # from their own origin. Everything here is already on the public
+            # page, so letting a browser read it cross-origin leaks nothing.
+            self._send(200, json.dumps(status_payload()),
+                       headers={"Access-Control-Allow-Origin": "*"})
         elif path == "/logo":
             logo, ctype = logo_path()
             if not logo:
