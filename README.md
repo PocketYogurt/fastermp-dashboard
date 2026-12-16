@@ -877,6 +877,7 @@ certificate.
 | **New file / New folder** | named in the box beside the buttons, created in the folder that is open |
 | **Upload** | one or more local files, put into the folder that is open; a name that is already there is replaced |
 | **Delete** | a file, or a folder and everything in it, after a confirm |
+| **Export** | zips the whole data folder (every depth) and downloads it as `<name>-files-YYYYMMDD-HHMM.zip`; `.key` files are left out, as they are from every other action here - `GET /api/admin/files/export?keys=1` includes them for a migration |
 
 Admin only, for writing as well as reading: a viewer gets 403 from every
 `/api/admin/files*` route.
@@ -1088,6 +1089,7 @@ token can do at once; *Revoke* stops it immediately.
 | `GET`/`POST /api/admin/resources` | login / admin | list resources, turn one on or off |
 | `GET /api/admin/files?path=` | admin | list a folder of the server's data folder |
 | `GET /api/admin/files/read?path=` | admin | one text file from it (.key never) |
+| `GET /api/admin/files/export` | admin | the whole data folder as a zip (add `?keys=1` to include .key files) |
 | `GET /api/admin/update/log` | login | log of the running update |
 | `GET`/`POST /api/admin/dev` | admin | resource repository: state, `{"op": "pull"|"check"|"branches"}` or the settings — only with `SIXM_DEV=yes` (404 otherwise) |
 
