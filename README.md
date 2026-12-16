@@ -213,7 +213,7 @@ docker compose up -d --build
 **2. Put this dashboard beside it.**
 
 ```bash
-git clone https://github.com/USER/sixm-dashboard /home/sixm/dash
+git clone https://github.com/USER/fastermp-dashboard /home/sixm/dash
 cd /home/sixm/dash
 cp .env.example .env
 chmod 600 .env
