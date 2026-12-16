@@ -6230,9 +6230,22 @@ def route_prepare(route=None):
 
 
 def upgrade_after():
-    """What a finished upgrade asked for, for the panel's follow-up card."""
+    """What a finished upgrade still asks for, for the panel's follow-up card.
+
+    Filtered to what is actually left to do: a resource that is already gone
+    (the migration moved it aside) is not offered again, and a migration that
+    ran before the rebuild is not reported as skipped."""
     st = _upgrade_state()
-    return st.get("after") or {}
+    after = dict(st.get("after") or {})
+    if not after:
+        return {}
+    handled = list(after.get("handled") or [])
+    live = _route_live_names()
+    after["dropped"] = [n for n in (after.get("dropped") or []) if n in live]
+    if st.get("prepared") == after.get("id") and "staged" not in handled:
+        handled.append("staged")
+    after["handled"] = handled
+    return after
 
 
 def start_update(auto=False):
