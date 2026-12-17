@@ -159,7 +159,10 @@ remove_account() {        # name
   fi
   if [ -d "$HOME_ROOT/$n" ]; then rm -rf "$HOME_ROOT/$n"; fi
   if id -u "$n" >/dev/null 2>&1; then
-    userdel "$n" || say "could not delete user $n"
+    # -f: every account shares uid 10001 (the container's), so any running
+    # process of that uid makes plain userdel refuse. -f still removes the
+    # entry and only prints the warning.
+    userdel -f "$n" 2>/dev/null || say "could not delete user $n"
   fi
   if [ -f "$SSHD_CONF" ]; then
     write_sshd_config
