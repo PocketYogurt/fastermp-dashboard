@@ -641,34 +641,41 @@ the way the *Server details* card does:
   matter with **Only this build** off, and the card says so; edit them in the
   file (or the Files tab) when you need them.
 
-### Server settings added by build 194
+### Settings that follow the build
 
-Build 194 (p11.199) added an optional resource, an empty-world mode, the budget
-for files a server sends to a game, and who may use the F9 console's tools.
-Each is on the tab it belongs to:
+The panel keeps no list of a build's settings: what it shows, what it lets you
+save, and what it refuses all come from the **installed checkout** — the
+`Config` struct in `apps/sixm-server/src/config.rs`, and the optional resources
+in `apps/sixm-server/optional/` — read with `git show` the way the upgrade
+route reads the target commit. So a build that adds a setting or an optional
+resource needs no change to the panel, and a build that has none of them simply
+does not show that row or card.
 
 | Setting | Where | server.toml | Default | What it does |
 |---|---|---|---|---|
-| **FasterMP Online** | *Resources → Optional resources* | `optional = ["online"]` | off | wallet, levels, jobs, a car dealer and garage, daily tasks. The resource is only copied to `resources/online` and started when this is on |
+| **Optional resources** | *Resources → Optional resources* | `optional = ["online"]` | off | one checkbox per folder in `apps/sixm-server/optional/` — what the build offers to install. FasterMP Online is the one that exists today: wallet, levels, jobs, a car dealer and garage, daily tasks |
 | **Empty world** | *World → Free roam* | `empty_world` | `false` | free roam with the built-in map icons hidden. Also turns the story entry of the server listing off, and stops the default resources being updated while it is set |
 | **Stream per player** | *Server settings → Network* | `stream_player_kib` | `512` | KiB of the files a server sends (textures) that one player may hold |
 | **Stream, server** | *Server settings → Network* | `stream_server_kib` | `4096` | KiB in total across every player |
 | **F9 console** (cars / people / moves / code / tests) | *Admins → F9 console* | `[console]` | `all` | who may use each family of the F9 console's tools: every player, admins only (`admins.txt`), or nobody. `cars` is car, share, directcars, drop; `people` is spawn, clone, walker, find, walk, stop, obey, health, del; `moves` is the server's own `tp` and `spawnpoint`; `code` is eval, execute, nui press; `tests` is loopback, fakelook, marker, notice |
 
-Those cards and fields are hidden while the installed build is older than 194,
-and the save is refused whatever the page shows: FasterMP parses `server.toml`
-strictly, so one of these keys written to a build 193 server stops it starting.
+A row whose setting the running build does not have is **hidden and left out of
+the save**, and the save itself is refused too: FasterMP parses `server.toml`
+strictly (`deny_unknown_fields`), so a key the running build has never heard of
+stops it starting. The panel says `this server (build N) does not have the
+setting <key> - update the server first`.
 
 * Every one of them is read at boot, so **Save** restarts the server.
-* Turned on, **FasterMP Online** is copied in and started at the next boot and
-  the **Resources** tab then lists `online` like any other resource. A resource
-  that is on disk but not switched on here answers
-  `online is optional: enable it in server.toml and use its exact lowercase name`.
-* `optional` is the one key the panel writes as a list; the form shows a single
-  checkbox because `online` is the only value FasterMP accepts.
-* Build 194 also ships four more default resources — `crews`, `events`,
-  `passive`, `sprint` — which the **Resources** tab picks up from disk like the
-  rest; nothing in the panel had to change for them.
+* An optional resource that is turned on is copied in and started at the next
+  boot and the **Resources** tab then lists it like any other. One that is on
+  disk but not switched on here answers `online is optional: enable it in
+  server.toml and use its exact lowercase name`.
+* `optional` is the one key the panel writes as a list; the card shows one
+  checkbox per optional resource the build has, and a build with none shows no
+  card at all.
+* A new build's default resources (`crews`, `events`, `passive`, `sprint` from
+  194, for example) are picked up from disk by the **Resources** tab; nothing in
+  the panel has to change for them either.
 
 ### Upgrade routes (a build change)
 
