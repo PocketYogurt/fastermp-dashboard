@@ -304,7 +304,7 @@ or as environment variables, which win over the file.
 | `SIXM_CERT_FILE` | `sixm-server.cert` beside `server.toml` | certificate to fingerprint |
 | `SIXM_BUILD_FILE` | `$SIXM_SRC_DIR/crates/larp-net/src/lib.rs` | where the build number lives |
 | `SIXM_UPDATE_SCRIPT` | `$SIXM_APP_DIR/update.sh` | what the Updates button runs |
-| `SIXM_VERSION_FILE` | `$SIXM_APP_DIR/version` | the release pin `update.sh` reads: a tag, or empty for latest |
+| `SIXM_VERSION_FILE` | `$SIXM_APP_DIR/version` | what `update.sh` follows: `release`, `fixes`, `development`, a tag, or empty for latest |
 | `SIXM_DASH_START` | first of `$SIXM_APP_DIR/dash-start.sh`, `deploy/dash-start.sh` | the start script a dashboard update re-runs |
 | `SIXM_RESOURCES_DIR` | `resources` beside `server.toml` | the folder the Resources tab lists |
 | `SIXM_DATA_DIR` | `data` beside the script | the panel's own data: branding, activity, schedules, `players.db` |
@@ -720,27 +720,46 @@ automatic updates moving once the build is current.
 
 The server is built from the git checkout (`SIXM_SRC_DIR`), so *which version*
 is which commit the checkout sits on. On **Server settings**, the *Server
-version* card picks it: **Installed** (build, tag, commit), **Tracking**
-(`latest - follows upstream`, or the pin), and a **Run** list of the published
-releases — newest first, each `build N — p11.NNN (date)` — plus
-*Latest release - track upstream*.
+version* card picks it, from one dropdown: **Installed** (build, tag, commit),
+**Tracking** (what it follows), and **Run** — three channels, then one line per
+published release to hold it there.
 
-* **Apply** writes the pin and starts `update.sh`, the same script the *Update*
-  button runs. Nothing else is a second code path: the image is rebuilt and the
-  container recreated (2–3 minutes, players are dropped), and the log of that
-  run appears in the card.
-* The pin is the one line in `update.sh`'s `version` file beside it
-  (`SIXM_VERSION_FILE`, default `<SIXM_APP_DIR>/version`): either a tag such as
-  `p11.196`, or empty for *latest*. `update.sh` reads it, so the pin holds for
-  every way in — the *Update* button, the daily `--check`, the automatic
-  updates. `update.sh --version p11.196` / `--version latest` does the same from
-  a shell.
-* **Pinned, nothing moves on its own.** The automatic updates return `pinned`
-  and record that in *Last server update attempt*; the *FasterMP server updates* card
-  reads `pinned to build 191 (p11.196)` and the sidebar notice stays hidden,
-  instead of offering an update that would undo the pin.
-* Switching checks out the tag detached, so the pin also survives a dashboard
-  restart. Setting it back to *latest* checks `main` out again and pulls.
+| the choice | follows | moves when |
+|---|---|---|
+| **Release** | the newest published release tag (`p11.199`) | upstream publishes a release |
+| **Release + fixes** | the newest commit on `main` that still carries that release's `BUILD` | a fix lands inside the same build |
+| **Development** | `origin/main` head | every commit |
+| **Hold build N — p11.NNN** | that one tag | never |
+
+* **Why a channel.** FasterMP ships 1–2 releases a day and `main` moves a
+  hundred times between them, mostly inside one build. *Release* is quiet
+  between releases; *release + fixes* takes the fixes since the tag without
+  stepping the build, so players are never asked for a new game mod;
+  *development* is everything.
+* **Apply** writes the choice and starts `update.sh`, the same script the
+  *Update* button runs. Nothing else is a second code path: the image is
+  rebuilt and the container recreated (2–3 minutes, players are dropped), and
+  the log of that run appears in the card.
+* The choice is the one line in `update.sh`'s `version` file beside it
+  (`SIXM_VERSION_FILE`, default `<SIXM_APP_DIR>/version`): `release`, `fixes`,
+  `development`, or a tag such as `p11.196`. Empty, and the old word `latest`,
+  mean *development*. `update.sh` reads it, so the choice holds for every way
+  in — the *Update* button, the daily `--check`, the automatic updates.
+  `update.sh --version fixes` / `--version release` / `--version development`
+  does the same from a shell.
+* **How the channels resolve.** *Release* takes the newest tag from the GitHub
+  releases API (the newest `p*` tag the checkout knows if the API cannot be
+  reached). *Release + fixes* reads the newest release's build, then walks back
+  from `origin/main` to the first commit that still carries it — on a release
+  day `main` is already the next build, and the walk stops at the last commit
+  of the one before it. *Development* is `origin/main`.
+* **Held, nothing moves on its own.** With a tag chosen the automatic updates
+  return `pinned` and record that in *Last server update attempt*; the
+  *FasterMP server updates* card reads `held on build 191 (p11.196)` and the
+  sidebar notice stays hidden, instead of offering an update that would undo
+  it. The two channels do update like the *Update* button.
+* Switching to a tag checks it out detached, so the choice also survives a
+  dashboard restart. Going back to a channel checks out `main` again.
 * **A build change means the client protocol changed** — players need the
   matching game mod on their side. The card says so before the confirm.
 * The list comes from the repository's releases (cached 10 minutes; *Reload
@@ -1204,7 +1223,7 @@ token can do at once; *Revoke* stops it immediately.
 | `GET`/`POST /api/admin/autoupdate` | login / admin | the update schedule (`mode` = `schedule` or `interval`, `interval_hours`) |
 | `GET`/`POST /api/admin/dashboard` | login / admin | this panel's own update: status, `{"op": "check"|"update"}` |
 | `GET /api/admin/dashboard/log` | login | log of the dashboard update |
-| `GET`/`POST /api/admin/versions` | login / admin | installed build, the release list and the pin; POST `{tag}` pins and rebuilds |
+| `GET`/`POST /api/admin/versions` | login / admin | installed build, the channel (`release` / `fixes` / `development` / a tag), the release list; POST `{tag}` sets the channel or holds a tag and rebuilds |
 | `GET /api/admin/chat?since=` | login | the game's chat (`since` = last seq seen) |
 | `GET /api/admin/console?since=` | login | console output (tail; `since` = line number) |
 | `POST /api/admin/console` | admin | `{"command": "..."}` — type into the console |
