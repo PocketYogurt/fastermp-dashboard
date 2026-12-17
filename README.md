@@ -1036,10 +1036,43 @@ certificate.
 | **New file / New folder** | named in the box beside the buttons, created in the folder that is open |
 | **Upload** | one or more local files, put into the folder that is open; a name that is already there is replaced |
 | **Delete** | a file, or a folder and everything in it, after a confirm |
+| **FTP** | opens a card with this instance's SFTP account details - see below |
 | **Export** | zips the whole data folder (every depth) and downloads it as `<name>-files-YYYYMMDD-HHMM.zip`; `.key` files are left out, as they are from every other action here - `GET /api/admin/files/export?keys=1` includes them for a migration |
 
 Admin only, for writing as well as reading: a viewer gets 403 from every
 `/api/admin/files*` route.
+
+### FTP (SFTP)
+
+Each instance has its own SFTP account, for managing the same folder with a
+real file-transfer client (FileZilla, WinSCP, Cyberduck, `sftp`). **FTP** on the
+Files tab opens a card with the details: protocol, host, port, username,
+password and the path it lands in. **Copy details** puts the whole block on the
+clipboard (on a plain-http page, where there is no clipboard, the block is
+shown beside the button to copy by hand).
+
+| | |
+|---|---|
+| Protocol | SFTP (SSH), password only |
+| Host | the instance's own hostname (`SIXM_PUBLIC_HOST`), port 2222 |
+| Username | the instance name - unchanged for the life of the instance |
+| Path | the server's data folder, starting at `/data` |
+| What it sees | that one folder; it is chrooted, so a `..` goes nowhere else |
+
+* The account is made on the host by `deploy/sixm-sftp-account.sh` (installed as
+  `/usr/local/sbin/sixm-sftp-account.sh`), which the instance panel runs when it
+  creates an instance. It adds a host user named after the instance, writes
+  the details to `data/ftp.json` (0600) and gives the account a chroot
+  (`/home/sftp/<name>`) holding a bind mount of the data folder - the instance
+  root is not a chroot sshd would accept, and it holds the panel's `.env`.
+* One `sshd` on port 2222 (`sshd-sftp.service`) serves every account: no shell,
+  no forwarding, `internal-sftp` forced, one group for all of them.
+* `GET /api/admin/ftp` is **admin only** (it carries the password) and reads
+  `data/ftp.json`. No account for the instance yet: the card says so instead
+  of showing empty fields.
+* The password is generated once and kept; `sixm-sftp-account.sh add <name>
+  <data> <dash data> --rotate` makes a new one (the card reads it back from
+  `ftp.json`).
 
 * **A `.key` file is listed, never read, written or deleted** — the row shows a
   `key` tag and no buttons at all, and the API answers `a key file is listed but
@@ -1248,6 +1281,7 @@ token can do at once; *Revoke* stops it immediately.
 | `POST /api/admin/history` | moderator | save a player note |
 | `GET /api/admin/activity?limit=` | login | the last actions the panel ran |
 | `GET`/`POST /api/admin/resources` | login / admin | list resources, turn one on or off |
+| `GET /api/admin/ftp` | admin | the instance's SFTP account (protocol, host, port, user, password, path) |
 | `GET /api/admin/files?path=` | admin | list a folder of the server's data folder |
 | `GET /api/admin/files/read?path=` | admin | one text file from it (.key never) |
 | `GET /api/admin/files/export` | admin | the whole data folder as a zip (add `?keys=1` to include .key files) |
@@ -1344,10 +1378,13 @@ tools/near-probe.py               asks the game server for its own server-list
 docs/screenshots/                 the images in this README
 companion/stafftools/             optional in-game resource: F3 "ask for help",
                                   private notices and warnings
+deploy/sixm-sftp-account.sh       makes an instance's SFTP account on the host
+                                  (user, chroot, sshd config entry, ftp.json)
 data/ (not in git)                the panel's own files: settings.json, activity.json,
                                   autoupdate.json, restarts.json, watchdog.json,
                                   backups.json, backups/, dashboard-update.json,
                                   players.db, users.json, tokens.json, session.key,
+                                  ftp.json (the instance's SFTP account),
                                   a logo,
                                   and - with SIXM_DEV - dev.json and dev-src/;
                                   dash-restart.sh is the helper a dashboard

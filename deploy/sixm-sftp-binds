@@ -1,0 +1,26 @@
+#!/bin/bash
+# sixm-sftp-binds - mount each instance's data directory into its SFTP chroot.
+#
+# Runs before sshd-sftp starts (ExecStartPre), so the chroots are populated
+# after a reboot. One conf file per account in /etc/sixm-sftp/<name>.conf
+# holds the data directory path (written by sixm-sftp-account.sh).
+set -u
+HOME_ROOT=/home/sftp
+CONF_DIR=/etc/sixm-sftp
+
+for c in "$CONF_DIR"/*.conf; do
+  [ -e "$c" ] || continue
+  n=$(basename "$c" .conf)
+  data=$(head -n 1 "$c")
+  root="$HOME_ROOT/$n"
+  if [ ! -d "$data" ]; then
+    echo "sixm-sftp-binds: $n: $data is gone, skipping" >&2
+    continue
+  fi
+  if mountpoint -q "$root/data"; then
+    continue
+  fi
+  install -d -m 755 -o root -g root "$HOME_ROOT" "$root" "$root/data"
+  mount --bind "$data" "$root/data" || echo "sixm-sftp-binds: $n: bind failed" >&2
+done
+exit 0
