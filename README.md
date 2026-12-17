@@ -1073,6 +1073,14 @@ shown beside the button to copy by hand).
 * The password is generated once and kept; `sixm-sftp-account.sh add <name>
   <data> <dash data> --rotate` makes a new one (the card reads it back from
   `ftp.json`).
+* **On the host** the pieces are: the `sshd-sftp.service` unit (in `deploy/`),
+  `/etc/ssh/sshd_config_sftp` (written by the script: the globals, then one
+  `Match User <name>` with the chroot and `internal-sftp`), `ssh_port_t` on
+  2222 (`semanage port -a -t ssh_port_t -p tcp 2222`), a firewalld rich rule
+  for 2222/tcp from the reverse proxy (10.10.0.1), the `sixm-sftp-binds`
+  helper as the unit's `ExecStartPre`, and one edge01 DNAT line
+  (`--dport 2222 -j DNAT --to-destination 10.10.0.4:2222` plus the matching
+  FORWARD accept, live and in `rules.v4`).
 
 * **A `.key` file is listed, never read, written or deleted** — the row shows a
   `key` tag and no buttons at all, and the API answers `a key file is listed but
