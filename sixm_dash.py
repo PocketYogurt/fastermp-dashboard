@@ -6575,19 +6575,35 @@ def route_prepare(route=None):
                   % (route.get("to_build"), ", ".join(scripts), backup)), log
 
 
+def resource_autostart(name):
+    """Is a resource switched on? Its own resource.toml says, as the list does."""
+    try:
+        with open(os.path.join(RESOURCES_DIR, name, "resource.toml"),
+                  encoding="utf-8") as fh:
+            text = fh.read()
+    except OSError:
+        return False
+    auto = toml_get(text, None, "autostart")
+    return (auto or "true").strip().lower() != "false"
+
+
 def upgrade_after():
     """What a finished upgrade still asks for, for the panel's follow-up card.
 
     Filtered to what is actually left to do: a resource that is already gone
-    (the migration moved it aside) is not offered again, and a migration that
-    ran before the rebuild is not reported as skipped."""
+    (the migration moved it aside) is not offered again, a migration that ran
+    before the rebuild is not reported as skipped, and a resource that is
+    already switched off is not named - the card says the new build started it,
+    and one whose autostart is off was not started by the new build either (the
+    folder stays, but there is nothing to turn off)."""
     st = _upgrade_state()
     after = dict(st.get("after") or {})
     if not after:
         return {}
     handled = list(after.get("handled") or [])
     live = _route_live_names()
-    after["dropped"] = [n for n in (after.get("dropped") or []) if n in live]
+    after["dropped"] = [n for n in (after.get("dropped") or [])
+                        if n in live and resource_autostart(n)]
     if st.get("prepared") == after.get("id") and "staged" not in handled:
         handled.append("staged")
     after["handled"] = handled
