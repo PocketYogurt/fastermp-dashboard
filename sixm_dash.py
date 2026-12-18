@@ -1056,7 +1056,12 @@ def running_build():
     out = docker("run", "--rm", "--entrypoint", "sixm-server", image,
                  "--version", timeout=40)
     m = re.search(r"build (\d+)", out or "")
-    _RUNNING.update(image=image, build=int(m.group(1)) if m else None)
+    if not m:
+        # a probe that failed says nothing about the image: do not remember it,
+        # or one busy minute of the docker daemon turns this off until the
+        # panel is restarted. Ask again next time.
+        return None
+    _RUNNING.update(image=image, build=int(m.group(1)))
     return _RUNNING["build"]
 
 
