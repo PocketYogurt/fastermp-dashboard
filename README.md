@@ -647,8 +647,8 @@ the way the *Server details* card does:
 ### Server settings added by build 195
 
 Build 195 (p11.200) adds two free-roam settings (`cops`, `max_wanted`), a
-nameplates switch of its own, and splits what an empty world hides into ten
-parts. They are read at boot like the rest, so **Save** restarts the server,
+nameplates switch of its own, the server's own anticheat, and splits what an
+empty world hides into ten parts. They are read at boot like the rest, so **Save** restarts the server,
 and each is hidden on a build that does not have it - the card with it.
 
 | Setting | server.toml | Default | What it does |
@@ -657,17 +657,21 @@ and each is hidden on a build that does not have it - the card with it.
 | **Most wanted** | `max_wanted` | `6` | 0–6: the highest wanted level allowed while **Wanted levels** is on. An older game ignores it and keeps up to 6 stars |
 | **Empty world parts** | `[empty_world_parts]` | every part on | with **Empty world**: `hide_cash`, `hide_map_icons`, `hide_map_tabs`, `hide_story_feeds`, `block_weapon_wheel`, `block_phone`, `block_shops`, `unlimited_stamina`, `disable_focus`, `unlock_doors`. A part left out of the file stays on, so `empty_world = true` alone is still every part |
 | **Show nameplates** | `nameplates` | `true` | names, health and armour over other players' heads, in every game that knows the setting. Off, admins' names go too; a player's own setting can still hide them |
+| **Anticheat** | `anticheat` | `off` | the server's own check: `off`, `log` (one `ev=anticheat` line per trigger, player numbers only) or `kick` (also removes the non-admin players it catches). Admins are never kicked; a hit the server cancels (passive mode, safe zones) does not count |
 
 **Where they are:** **Cops**, **Most wanted**, **Empty world** and its parts are
-on *World → Free roam*; **Show nameplates** is the *World → Nameplates* card.
+on *World → Free roam*; **Show nameplates** is the *World → Nameplates* card;
+**Anticheat** is its own card on *Server settings*.
 
 * `cops` and `wanted` are two settings, not one: a server whose police are
   players turns `cops` off and keeps `wanted` for the stars, which build 194
   could not express.
-* `anticheat`, `convars`, `convars_players`, `discord.app` and `list.icon` are
-  also new in 195 and are **not** in the panel: the convars can hold credentials
-  (the docs' own example is a MySQL connection string), and the rest are one-time
-  host setup. Edit them in `server.toml` or the Files tab.
+* `convars`, `convars_players`, `discord.app` and `list.icon` are also new in
+  195 and are **not** in the panel: the convars can hold credentials (the docs'
+  own example is a MySQL connection string), and the rest are one-time host
+  setup. Edit them in `server.toml` or the Files tab.
+* `anticheat` takes a string in the file (`"log"`); FasterMP also reads
+  `true`/`on` for kick and `false` for off, and the panel writes the string.
 * The live console commands `cops on|off`, `wanted max <0-6>`, `nameplates
   on|off` and `anticheat off|log|kick` change the same things until the next
   restart; type them in the **Console** tab.
@@ -676,11 +680,14 @@ on *World → Free roam*; **Show nameplates** is the *World → Nameplates* card
 
 The panel keeps no list of a build's settings: what it shows, what it lets you
 save, and what it refuses all come from the **installed checkout** — the
-`Config` struct in `apps/sixm-server/src/config.rs`, and the optional resources
-in `apps/sixm-server/optional/` — read with `git show` the way the upgrade
-route reads the target commit. So a build that adds a setting or an optional
-resource needs no change to the panel, and a build that has none of them simply
-does not show that row or card.
+`Config` struct in `apps/sixm-server/src/config.rs`, read with `git show` the
+way the upgrade route reads the target commit, at the build the **running image**
+reports (`sixm-server --version` inside it: the checkout and the image differ
+after a pull whose rebuild failed, and then the checkout's settings are not the
+ones the server would accept). The optional resources come from the checkout's
+`apps/sixm-server/optional/` folder. So a build that adds a setting or an
+optional resource needs no change to the panel, and a build that has none of
+them simply does not show that row or card.
 
 | Setting | Where | server.toml | Default | What it does |
 |---|---|---|---|---|
