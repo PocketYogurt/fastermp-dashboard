@@ -1037,39 +1037,65 @@ ADMIN_TAG_COLORS = ("red", "orange", "yellow", "green", "blue", "purple",
 _KNOWN_KEYS = {"sha": "", "keys": None}
 
 
-_RUNNING = {"image": "", "build": None}
+_RUNNING = {"image": "", "build": None, "commit": ""}
 
 
-def running_build():
-    """The build the RUNNING container reports, or None.
+def _running_probe():
+    """(build, commit) from the RUNNING image's `--version`, or None.
 
     The checkout is what update.sh last pulled; the image is what is serving.
     They differ after a pull whose rebuild failed or was interrupted, and then
     the checkout's Config struct is not the one the server will read: it would
     refuse a key it has never heard of and stop at startup. Cached per image
-    id, since a rebuild changes it."""
+    id, since a rebuild changes it.
+
+    The commit is stamped into the image at build time (SIXM_GIT_COMMIT, read
+    by build.rs): releases from 195 carry it, our own builds since update.sh
+    exports it. An image that was not stamped prints "commit unknown"."""
     image = docker("inspect", "-f", "{{.Image}}", CONTAINER)
     if not image:
         return None
-    if _RUNNING["image"] == image:
-        return _RUNNING["build"]
+    if _RUNNING["image"] == image and _RUNNING["build"] is not None:
+        return _RUNNING["build"], _RUNNING["commit"]
     out = docker("run", "--rm", "--entrypoint", "sixm-server", image,
-                 "--version", timeout=40)
-    m = re.search(r"build (\d+)", out or "")
+                 "--version", timeout=40) or ""
+    m = re.search(r"build (\d+)", out)
     if not m:
         # a probe that failed says nothing about the image: do not remember it,
         # or one busy minute of the docker daemon turns this off until the
         # panel is restarted. Ask again next time.
         return None
-    _RUNNING.update(image=image, build=int(m.group(1)))
-    return _RUNNING["build"]
+    c = re.search(r"commit ([0-9a-f]{7,64})", out)
+    _RUNNING.update(image=image, build=int(m.group(1)),
+                    commit=c.group(1) if c else "")
+    return _RUNNING["build"], _RUNNING["commit"]
+
+
+def running_build():
+    """The build the RUNNING container reports, or None."""
+    probe = _running_probe()
+    return probe[0] if probe else None
+
+
+def running_commit():
+    """The source commit the RUNNING image was built from, or ""."""
+    probe = _running_probe()
+    return probe[1] if probe else ""
 
 
 def _running_rev(sha):
     """The revision whose settings the running server will accept.
 
-    HEAD, unless the running image reports another build; then the tag for that
-    build, so the panel never offers a setting the running server refuses."""
+    The commit the image was built from when it says one and this clone has it
+    - that is the exact Config struct of the running binary. Otherwise HEAD,
+    unless the running image reports another build: then the tag for that
+    build. Either way the panel never offers a setting the running server
+    refuses."""
+    commit = running_commit()
+    if commit:
+        out, rc = _git("cat-file", "-t", commit, timeout=30)
+        if rc == 0 and out.strip() == "commit":
+            return commit
     running, checkout = running_build(), build_number()
     if not running or not checkout or running == checkout:
         return sha
