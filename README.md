@@ -112,8 +112,11 @@ The tabs, in the order they appear in the panel:
     own build get in (off: `min_build` / `old_builds` decide)
   * **free roam and network** — build 193's `wanted`, `idle_heartbeat` and
     `compact_voice` switches
+  * **free roam, build 195** — `cops`, the wanted cap `max_wanted`, and the
+    parts of an empty world
   * **backups** — snapshots of the server's data, verify and restore
-* **World** — traffic and pedestrian density, time, weather, ambient on/off
+* **World** — traffic and pedestrian density, time, weather, ambient on/off,
+  free roam (stars, police, empty world), and nameplates
 * **Resources** — every resource in the server's folder, its live status, an
   on/off switch that persists, a restart button, a refresh button and a search box
 * **Files** — a file manager for the server's data folder: view, edit, create,
@@ -624,7 +627,7 @@ the way the *Server details* card does:
 | Setting | server.toml | Default | What it does |
 |---|---|---|---|
 | **Only this build** | `same_build` | `true` | only games on the server's own build get in; another build is refused, updates itself to this one and joins again. Off lets other builds in, and `min_build` / `old_builds` decide who is warned or refused (setting `min_build` turns `same_build` off by itself) |
-| **Wanted levels** | `wanted` | `true` | free roam police and stars; off, the police never come |
+| **Wanted levels** | `wanted` | `true` | free roam wanted levels and the stars they bring; off, no stars. Since build 195 the game's own street police are the separate `cops` setting |
 | **Idle heartbeat** | `idle_heartbeat` | `true` | a player standing still is passed on 4–5 times a second instead of about 20 |
 | **Compact voice** | `compact_voice` | `true` | games that decode Opus get only the Opus part of each voice frame |
 
@@ -641,6 +644,33 @@ the way the *Server details* card does:
   matter with **Only this build** off, and the card says so; edit them in the
   file (or the Files tab) when you need them.
 
+### Server settings added by build 195
+
+Build 195 (p11.200) adds four free-roam settings and splits what an empty
+world hides into ten parts. They are read at boot like the rest, so **Save**
+restarts the server, and each is hidden on a build that does not have it.
+
+| Setting | server.toml | Default | What it does |
+|---|---|---|---|
+| **Cops** | `cops` | `true` | the game's own police cars and officers on the streets in free roam. Off, every game that knows the setting stops making them and takes away the game's police near it; players are never touched. Wanted levels are separate |
+| **Most wanted** | `max_wanted` | `6` | 0–6: the highest wanted level allowed while **Wanted levels** is on. An older game ignores it and keeps up to 6 stars |
+| **Empty world parts** | `[empty_world_parts]` | every part on | with **Empty world**: `hide_cash`, `hide_map_icons`, `hide_map_tabs`, `hide_story_feeds`, `block_weapon_wheel`, `block_phone`, `block_shops`, `unlimited_stamina`, `disable_focus`, `unlock_doors`. A part left out of the file stays on, so `empty_world = true` alone is still every part |
+| **Show nameplates** | `nameplates` | `true` | names, health and armour over other players' heads, in every game that knows the setting. Off, admins' names go too; a player's own setting can still hide them |
+
+**Where they are:** **Cops**, **Most wanted**, **Empty world** and its parts are
+on *World → Free roam*; **Show nameplates** is the *World → Nameplates* card.
+
+* `cops` and `wanted` are two settings, not one: a server whose police are
+  players turns `cops` off and keeps `wanted` for the stars, which build 194
+  could not express.
+* `anticheat`, `convars`, `convars_players`, `discord.app` and `list.icon` are
+  also new in 195 and are **not** in the panel: the convars can hold credentials
+  (the docs' own example is a MySQL connection string), and the rest are one-time
+  host setup. Edit them in `server.toml` or the Files tab.
+* The live console commands `cops on|off`, `wanted max <0-6>`, `nameplates
+  on|off` and `anticheat off|log|kick` change the same things until the next
+  restart; type them in the **Console** tab.
+
 ### Settings that follow the build
 
 The panel keeps no list of a build's settings: what it shows, what it lets you
@@ -654,7 +684,7 @@ does not show that row or card.
 | Setting | Where | server.toml | Default | What it does |
 |---|---|---|---|---|
 | **Optional resources** | *Resources → Optional resources* | `optional = ["online"]` | off | one checkbox per folder in `apps/sixm-server/optional/` — what the build offers to install. FasterMP Online is the one that exists today: wallet, levels, jobs, a car dealer and garage, daily tasks |
-| **Empty world** | *World → Free roam* | `empty_world` | `false` | free roam with the built-in map icons hidden. Also turns the story entry of the server listing off, and stops the default resources being updated while it is set |
+| **Empty world** | *World → Free roam* | `empty_world` | `false` | free roam with the built-in map icons hidden. Also turns the story entry of the server listing off, and stops the default resources being updated while it is set. Which parts it hides is `[empty_world_parts]` since build 195 (above) |
 | **Stream per player** | *Server settings → Network* | `stream_player_kib` | `512` | KiB of the files a server sends (textures) that one player may hold |
 | **Stream, server** | *Server settings → Network* | `stream_server_kib` | `4096` | KiB in total across every player |
 | **F9 console** (cars / people / moves / code / tests) | *Admins → F9 console* | `[console]` | `all` | who may use each family of the F9 console's tools: every player, admins only (`admins.txt`), or nobody. `cars` is car, share, directcars, drop; `people` is spawn, clone, walker, find, walk, stop, obey, health, del; `moves` is the server's own `tp` and `spawnpoint`; `code` is eval, execute, nui press; `tests` is loopback, fakelook, marker, notice |
