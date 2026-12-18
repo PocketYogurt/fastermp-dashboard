@@ -15,6 +15,7 @@ import argparse
 import http.cookiejar
 import json
 import sys
+import time
 import urllib.parse
 import urllib.request
 
@@ -68,7 +69,14 @@ def main():
         print("login failed: %s" % exc)
         return 1
 
+    # a check started by the request may still be in flight: the answer then
+    # carries checking=True and no commits. Wait it out rather than print None.
     up = get("/api/admin/update?refresh=1")
+    for _ in range(12):
+        if not up.get("checking"):
+            break
+        time.sleep(1)
+        up = get("/api/admin/update")
     route = up.get("route") or {}
     after = up.get("after") or {}
     print("update     installed %s build %s -> latest %s build %s  available=%s  channel=%s"
