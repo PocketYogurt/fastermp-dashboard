@@ -1415,6 +1415,12 @@ The same applies before cloning for a second instance: if
 
 ```
 sixm_dash.py                      the whole dashboard: pages, API, console bridge
+AGENTS.md                         the map for a new contributor or agent: the
+                                  estate, the invariants, the traps, the testing
+                                  paths. Read it before editing sixm_dash.py
+tools/agent-checks/               the testing paths it describes: panel_state,
+                                  render_page, check_page.js (Chromium),
+                                  validate_paths, deploy_panels.sh
 deploy/console-supervisor.sh      holds the one long-lived docker attach
 deploy/dash-start.sh              starts both processes, idempotent
 deploy/sixm-dashboard.service     example systemd units
