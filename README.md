@@ -646,9 +646,10 @@ the way the *Server details* card does:
 
 ### Server settings added by build 195
 
-Build 195 (p11.200) adds four free-roam settings and splits what an empty
-world hides into ten parts. They are read at boot like the rest, so **Save**
-restarts the server, and each is hidden on a build that does not have it.
+Build 195 (p11.200) adds two free-roam settings (`cops`, `max_wanted`), a
+nameplates switch of its own, and splits what an empty world hides into ten
+parts. They are read at boot like the rest, so **Save** restarts the server,
+and each is hidden on a build that does not have it - the card with it.
 
 | Setting | server.toml | Default | What it does |
 |---|---|---|---|
